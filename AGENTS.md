@@ -124,15 +124,15 @@ npm run build          # tsc + copy templates/ & config/ into dist/ (gcp-build r
 
 The seven canonical specialist role documents live in `crafted-plugin/plugins/crafted/agents/`. The `delivery-pipeline` skill owns code delivery; `feature-delivery` is its compatibility alias. Delegate implementation to the appropriate role.
 
-| Role | Claude Code invocation | Codex custom subagent |
-|------|------------------------|-----------------------|
-| frontend engineer | `crafted:frontend-engineer` | `crafted_frontend_engineer` |
-| backend engineer | `crafted:backend-engineer` | `crafted_backend_engineer` |
-| cloud engineer | `crafted:cloud-engineer` | `crafted_cloud_engineer` |
-| product owner | `crafted:product-owner` | `crafted_product_owner` |
-| tech lead | `crafted:tech-lead` | `crafted_tech_lead` |
-| code explorer (read-only) | `crafted:code-explorer` | `crafted_code_explorer` |
-| test engineer (when testing is selected) | `crafted:test-engineer` | `crafted_test_engineer` |
+| Role | Claude Code invocation | Codex custom subagent | Antigravity Swarm / subagent |
+|------|------------------------|-----------------------|------------------------------|
+| frontend engineer | `crafted:frontend-engineer` | `crafted_frontend_engineer` | `frontend-engineer` (`gemini-4-hydrogen-high`) / `crafted-frontend-engineer` |
+| backend engineer | `crafted:backend-engineer` | `crafted_backend_engineer` | `backend-engineer` (`gemini-4-neon-xhigh`) / `crafted-backend-engineer` |
+| cloud engineer | `crafted:cloud-engineer` | `crafted_cloud_engineer` | `cloud-engineer` (`gemini-4-hydrogen-high`) / `crafted-cloud-engineer` |
+| product owner | `crafted:product-owner` | `crafted_product_owner` | `product-owner` (`gemini-4-neon-high`) / `crafted-product-owner` |
+| tech lead | `crafted:tech-lead` | `crafted_tech_lead` | `tech-lead` (`gemini-4-carbon-high`) / `crafted-tech-lead` |
+| code explorer (read-only) | `crafted:code-explorer` | `crafted_code_explorer` | `code-explorer` (`gemini-3.8-flash-high`) / `crafted-code-explorer` |
+| test engineer (when testing is selected) | `crafted:test-engineer` | `crafted_test_engineer` | `test-engineer` (`gemini-4-neon-high`) / `crafted-test-engineer` |
 
 **Rules:**
 - For single-layer frontend, backend, or infrastructure work, delegate directly to the matching specialist.
@@ -141,8 +141,8 @@ The seven canonical specialist role documents live in `crafted-plugin/plugins/cr
 - Product validation, tester, manual-test-plan, audit-comments, audit-pr, ticket creation, and release notes are selected separately. They are not automatic delivery phases. Necessary migration and environment instructions still belong in the relevant README.
 - Give builders explicit file ownership, acceptance criteria, required checks, existing evidence, and the comment-policy summary once. Reuse the assigned specialists across milestones. They do not start independent reviewer chains.
 - Builder completion rule: **Complete the assigned implementation and required checks, then return the result. Additional review rounds require a concrete unresolved defect or an explicit request. Do not spawn reviewers independently.**
-- Model and effort assignments are defined in `crafted-plugin/plugins/crafted/scripts/lib/model-policy.ts` and checked against the canonical Claude role metadata; Codex definitions are generated. Preserve explicit assignments and report unsupported models instead of silently substituting them.
-- Claude Code has no bare-name fallback: use only the `crafted:` names. Codex uses the generated project-scoped custom-agent names above and should be explicitly asked to spawn them.
+- Model and effort assignments are defined in `crafted-plugin/plugins/crafted/scripts/lib/model-policy.ts` and checked against the canonical Claude role metadata; Codex definitions and the Antigravity bundle are generated. Preserve explicit assignments and report unsupported models instead of silently substituting them.
+- Claude Code has no bare-name fallback: use only the `crafted:` names. Codex uses the generated project-scoped custom-agent names above and should be explicitly asked to spawn them. Google Antigravity pins exact models in parallel via `swarm` (`workspace: "inherit"`) for multi-specialist workflows, uses `crafted-<role>` (`Workspace: "inherit"`) for bounded single-agent tasks, and must read canonical `CLAUDE.md` files directly via `read_file` because Antigravity caps `AGENTS.md` rule files at 24 KB.
 
 
 **Worktree Strategy:**
@@ -212,7 +212,7 @@ The seven canonical specialist role documents live in `crafted-plugin/plugins/cr
 - **Local Supabase sessions**: The server's coordinated runner owns stack selection, locking, and isolated CLI configuration. Share compatible sessions; serialize schema changes and mutating tests. Use independent session IDs and ports for incompatible work. Never reset or stop a stack owned by another session. See `server/README.md` for the supported commands.
 - **Sanitized fixtures**: When a real failing input (a webhook envelope, request body, or DB row) pins a bug, persist a **sanitized** copy — no secrets, tokens, or PII — as a test fixture for the regression test. Never commit a raw production payload. (This is how the Google Wallet callback `expTimeMillis` bug was pinned from the real envelope.)
 - **Memory hygiene**: Keep each `MEMORY.md` pointer to one line. When a `project_*` memory grows past a few dense paragraphs of saga history, consolidate it down to current state + open follow-ups — git history and PRs hold the narrative; the memory should hold what's still actionable.
-- **Plugin and script path:** In a shell, set `CRAFTED_ROOT=/home/gustavo/dev/crafted` and `CRAFTED_PLUGIN="$CRAFTED_ROOT/crafted-plugin/plugins/crafted"`. Run shared scripts from `$CRAFTED_PLUGIN/scripts/` (for example, `"$CRAFTED_PLUGIN/scripts/wt-new"`). `${CLAUDE_PLUGIN_ROOT}` is a Claude Code-only placeholder in canonical skill and role text; Codex resolves it as `$CRAFTED_PLUGIN`, never as a literal shell variable.
+- **Plugin and script path:** In a shell, set `CRAFTED_ROOT=/home/gustavo/dev/crafted` and `CRAFTED_PLUGIN="$CRAFTED_ROOT/crafted-plugin/plugins/crafted"`. Run shared scripts from `$CRAFTED_PLUGIN/scripts/` (for example, `"$CRAFTED_PLUGIN/scripts/wt-new"`). `${CLAUDE_PLUGIN_ROOT}` is a Claude Code-only placeholder in canonical skill and role text; Codex and Antigravity resolve it as `$CRAFTED_PLUGIN` (falling back to `~/.gemini/config/plugins/crafted` for standalone Antigravity installs), never as a literal shell variable.
 - There is no shared build or test command at this root level — always `cd` into the relevant project first.
 
 
