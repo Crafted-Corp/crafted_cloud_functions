@@ -14,6 +14,7 @@ Read the canonical role's YAML frontmatter skills list. Before role work, read e
 The canonical role document is shared with Claude Code. Interpret its runtime-specific terms as follows:
 - CLAUDE.md means the paired applicable AGENTS.md.
 - ${CLAUDE_PLUGIN_ROOT} means the resolved <plugin-root>.
+- Claude's ToolSearch and mcp__claude-in-chrome__* tools mean the Claude in Chrome extension. Codex has no Chrome extension: run browser-verification and design-reference through their headless Chrome fallback (<plugin-root>/scripts/browser-verify.ts, documented in <plugin-root>/skills/browser-verification/SKILL.md). A check the fallback cannot run is reported as not verified, never as passed.
 - Claude's Agent tool means Codex subagent delegation. The role mapping is:
 - tech-lead → crafted_tech_lead
 - frontend-engineer → crafted_frontend_engineer
