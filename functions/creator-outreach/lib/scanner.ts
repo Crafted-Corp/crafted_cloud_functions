@@ -37,7 +37,6 @@ interface CreatorSocials {
 interface FirebaseUser {
     email?: string;
     paypail_email?: string;
-    creator_tasks?: unknown;
     shipping_details?: ShippingDetails;
     creator_socials?: CreatorSocials;
 }
@@ -69,7 +68,7 @@ export const matchBatchStudio = (users: Record<string, FirebaseUser>, taskRegion
     const matched: MatchedCreator[] = [];
 
     Object.entries(users).forEach(([key, user]) => {
-        if (!user || !user.creator_tasks) return;
+        if (!user) return;
 
         if (regionMatches(user.shipping_details, taskRegions)) {
             matched.push({

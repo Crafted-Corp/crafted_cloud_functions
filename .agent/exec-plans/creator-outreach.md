@@ -45,6 +45,10 @@ To verify: run `cd functions/creator-outreach && npm install && npm run dev`, th
   Date/Author: 2026-05-27
 
 
+- Decision: Studio matching no longer requires a `creator_tasks` node (hotfix, 2026-12-08).
+  Rationale: `creator_tasks` holds a creator's Studio task copies, so it exists only for creators who already applied to a Studio brief, not for everyone eligible. A production NY/NJ blast reached 154 creators while 406 NY/NJ creators with an email exist in Supabase `creators`. Matching now needs only a region-matching `shipping_details`; creators without an email are still skipped at send time.
+  Date/Author: 2026-12-08
+
 ## Outcomes & Retrospective
 
 (To be filled at completion.)
@@ -236,7 +240,7 @@ The function uses batched pagination (100 users at a time) to iterate through th
     }
 
 **`matchBatchStudio(users, taskRegions)`** — Port from `studioOutreach/task.js:41-68`. For each user entry:
-1. Check `user.creator_tasks` exists (this is the Studio eligibility flag — users who have opted into creator tasks).
+1. Formerly: check `user.creator_tasks` exists. Removed on 2026-12-08 (see the Decision Log); a user with no Studio history now matches on region alone.
 2. Extract `userState = user?.shipping_details?.state?.toUpperCase()` and `userCountry = user?.shipping_details?.country?.toUpperCase()`.
 3. Check region match: `(taskRegions.includes("USA") && userCountry === "USA") || (taskRegions.includes("CAN") && userCountry === "CAN") || (userState && taskRegions.includes(userState))`.
 4. If matched, push `{ email: user.email || user.paypail_email, id: key, shipping_details: user.shipping_details }`.
