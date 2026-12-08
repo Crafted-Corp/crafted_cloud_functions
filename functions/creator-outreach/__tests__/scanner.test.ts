@@ -37,9 +37,21 @@ describe("matchBatchStudio", () => {
         expect(matched.map((m) => m.id).sort()).toEqual(["can", "usa"]);
     });
 
-    it("skips users without creator_tasks even when the region matches", () => {
+    it("matches a user who has never applied to a Studio brief", () => {
         const users = {
             u1: { email: "u1@x.com", shipping_details: { state: "CA" } },
+        };
+
+        const matched = matchBatchStudio(users, ["CA"]);
+
+        expect(matched).toHaveLength(1);
+        expect(matched[0]).toMatchObject({ id: "u1", email: "u1@x.com" });
+    });
+
+    it("skips users with no shipping address or an out-of-region one", () => {
+        const users = {
+            none: { email: "none@x.com" },
+            ny: { email: "ny@x.com", shipping_details: { state: "NY" } },
         };
 
         const matched = matchBatchStudio(users, ["CA"]);
