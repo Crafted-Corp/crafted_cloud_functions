@@ -240,7 +240,7 @@ The function uses batched pagination (100 users at a time) to iterate through th
     }
 
 **`matchBatchStudio(users, taskRegions)`** — Port from `studioOutreach/task.js:41-68`. For each user entry:
-1. Check `user.creator_tasks` exists (this is the Studio eligibility flag — users who have opted into creator tasks). Removed on 2026-12-08; see the Decision Log.
+1. Formerly: check `user.creator_tasks` exists. Removed on 2026-12-08 (see the Decision Log); a user with no Studio history now matches on region alone.
 2. Extract `userState = user?.shipping_details?.state?.toUpperCase()` and `userCountry = user?.shipping_details?.country?.toUpperCase()`.
 3. Check region match: `(taskRegions.includes("USA") && userCountry === "USA") || (taskRegions.includes("CAN") && userCountry === "CAN") || (userState && taskRegions.includes(userState))`.
 4. If matched, push `{ email: user.email || user.paypail_email, id: key, shipping_details: user.shipping_details }`.

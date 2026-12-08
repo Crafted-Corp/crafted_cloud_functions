@@ -17,7 +17,7 @@ const amplifyData = (overrides: Partial<AmplifyOutreachRequest> = {}): AmplifyOu
 describe("matchBatchStudio", () => {
     it("matches a user whose uppercased shipping state is in the task regions", () => {
         const users = {
-            u1: { creator_tasks: { t1: true }, email: "u1@x.com", shipping_details: { state: "ca" } },
+            u1: { email: "u1@x.com", shipping_details: { state: "ca" } },
         };
 
         const matched = matchBatchStudio(users, ["CA"]);
@@ -28,8 +28,8 @@ describe("matchBatchStudio", () => {
 
     it("matches a user by country when regions include USA or CAN", () => {
         const users = {
-            usa: { creator_tasks: { t1: true }, email: "usa@x.com", shipping_details: { country: "usa" } },
-            can: { creator_tasks: { t1: true }, email: "can@x.com", shipping_details: { country: "can" } },
+            usa: { email: "usa@x.com", shipping_details: { country: "usa" } },
+            can: { email: "can@x.com", shipping_details: { country: "can" } },
         };
 
         const matched = matchBatchStudio(users, ["USA", "CAN"]);
@@ -61,7 +61,7 @@ describe("matchBatchStudio", () => {
 
     it("falls back to paypail_email when email is absent", () => {
         const users = {
-            u1: { creator_tasks: { t1: true }, paypail_email: "payout@x.com", shipping_details: { state: "CA" } },
+            u1: { paypail_email: "payout@x.com", shipping_details: { state: "CA" } },
         };
 
         const matched = matchBatchStudio(users, ["CA"]);
