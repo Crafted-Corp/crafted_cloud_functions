@@ -65,6 +65,13 @@ recipients are and stops reading creators itself.
   in this repository changes with it.
 - [x] (2026-12-08, night) Plan committed and opened as a draft pull request for review, beside the
   server plan's pull request 525, also a draft.
+- [x] (2026-12-08, late night) The server plan's contract moved to revision 8 on two rulings from
+  Gustavo: the recipients are asked for at `/api/internal/outreach/recipients`, and this function
+  sends one invitation per email address.
+- [x] (2026-12-08, late night) Scope added by Gustavo: the blast counts each send's result on its
+  own, so one refused email no longer fails the whole blast. Milestone 2 for `creator-outreach`
+  grew by that change to `lib/email.ts`. Both changes of the night are committed and pushed to
+  this plan's draft pull request.
 - [ ] Milestone 1: the list of every scheduler job that calls one of the five functions, in every
   hosting project. Read-only, by a person with Google Cloud access.
 - [ ] Milestone 2: the three functions that stay read and write these records through the server.
@@ -117,12 +124,24 @@ recipients are and stops reading creators itself.
   Evidence: `functions/creator-outreach/lib/scanner.ts`, `scanCreators` and `regionMatches`; in the
   server at `origin/master-dev`, `services/creatorProfileService.ts` and
   `utils/regions/regionGate.ts`.
+- Observation: one refused email fails a whole blast, although the other emails are sent.
+  `sendStudioEmails` and `sendAmplifyEmails` hand every message to SendGrid's library as one
+  array. The library sends an array with `Promise.all`, which reports an error as soon as one
+  request is refused. The function then leaves through its `catch`: it answers 500, reports to
+  Sentry and never reaches `storeResults`, so the task or campaign shows no invite result for a
+  blast that mostly went out. This was read in the code; nobody has reported it happening.
+  Evidence: `functions/creator-outreach/lib/email.ts` lines 157 and 210 and `function-handler.ts`
+  lines 51 to 69, at `2788a2f`; `node_modules/@sendgrid/mail/src/classes/mail-service.js` lines
+  162 to 167.
 
 ## Decision Log
 
 ### Blocking decisions
 
-None is open in this repository.
+None is open in this repository. One that is open in the server plan stops part of this one:
+what happens to a creator deleted through the application, whose row stays in the server's
+database and who would be emailed by a blast that reads the database alone. Until it is ruled,
+milestone 2 does not switch `creator-outreach` to the server's recipients.
 
 The two decisions this plan was first written against were settled on 2026-12-08 and are recorded
 below: the Studio blast's test for the creator's task copy, and the removal of the two legacy
@@ -154,6 +173,19 @@ functions.
 - Decision: this function's region comparison moves to the server unchanged, with its tests. The
   server's own, more forgiving region rule is not used for a blast.
   Rationale: Gustavo's ruling, so that moving the scan does not change who is emailed.
+  Date/Author: 2026-12-08, Gustavo.
+- Decision: a blast sends one invitation per email address. `listBlastRecipients` drops a
+  recipient whose email, trimmed and in lower case, it has already kept; the server answers in
+  order of creator id, so the lower id is the one emailed.
+  Rationale: Gustavo's ruling. Two creator records can hold the same email, and today each gets
+  its own copy of the invitation. The rule sits in this function because it holds the whole list
+  before it sends.
+  Date/Author: 2026-12-08, Gustavo.
+- Decision: the blast counts each send's result on its own. A refused send is one failed email in
+  the stored result and no longer fails the blast.
+  Rationale: Gustavo's ruling. Today one refusal makes the function answer 500 and store nothing,
+  although the other emails went out (`Surprises & Discoveries`). The sends still leave together,
+  so a blast takes no longer. Sending them in groups of 100 was discussed and is not added.
   Date/Author: 2026-12-08, Gustavo.
 - Decision: `updateCampaignCreatorSocials` and the legacy `processInstagramComments` are removed,
   in the cutover window: the deployed function, its schedule and its folder.
@@ -300,13 +332,26 @@ dashboard calls it, with the same CORS answer.
 
 In `functions/creator-outreach`, add `lib/taskClient.ts` with two calls. The first asks the server
 for the blast's recipients, passing the criteria the request carries and following `next_cursor`
-to the end; `function-handler.ts` calls it where it calls `scanCreators` today. `lib/scanner.ts`
+to the end, and keeps one recipient per email address, the first it was given; a test hands it
+two pages that repeat an address in different case and expects one recipient.
+`function-handler.ts` calls it where it calls `scanCreators` today. `lib/scanner.ts`
 and its tests are deleted: the scan, both matchers and the region comparison now live in the
 server, the comparison exactly as it is written here. `lib/email.ts` takes
 each recipient's `name` and the two suggested rates from what the server returned, where it digs
 them out of `shipping_details` and `creator_socials` today; its reads of the brand and of the
 admin prices are untouched. The second call sends the blast's result to the server, from
 `storeResults`, where it writes one Firebase path for Studio and two for Amplify today.
+
+`lib/email.ts` also changes how it waits for SendGrid. Today both senders pass the whole array to
+`sgMail.send(personalizations, true)` (lines 157 and 210), which fails as one if any message is
+refused. After this change each message gets its own `sgMail.send` call, all started together as
+today, and the function waits for every one to settle with `Promise.allSettled`. `extractResults`
+takes the settled list: a send that answered 202 is counted as sent, and any other answer and
+any refusal is counted as failed; message ids come from the sends that answered. The stored
+result keeps its shape, `{ messages, sent, failed }`, and is stored whatever the counts are. When
+at least one send was refused the function reports one event to Sentry carrying the two counts
+and the refusals' status codes, and no address. A blast takes no longer, because the sends still
+leave together; sending them in groups is not part of this change.
 
 Each of the three gains two settings: `SERVER_API_URL`, the base address of the server for that
 environment, and `TASK_INTERNAL_SECRET`. For the two modern functions the secret is added to each
@@ -386,8 +431,10 @@ Postgres: a run for one dev campaign reports the same `postsProcessed` as the sa
 previous revision and leaves the same values stored, and new unit tests pass that fail on the
 previous revision. They cover a list that spans two pages, an unknown campaign answering 404, a
 server that cannot be reached leaving nothing stored, and for the blast: recipients taken from two pages of
-the server's answer, no email sent when the server cannot be reached, and a result that goes to
-the server and to no Firebase path. Third, after the staging server runs on Postgres: a campaign created on staging
+the server's answer, no email sent when the server cannot be reached, a result that goes to
+the server and to no Firebase path, and a blast in which one send is refused, which stores a
+result with one failed email and answers 200. Third, after the staging server runs on Postgres: a
+campaign created on staging
 after the load, with one submitted post, gets its totals from a call to the analytics function with
 its id, where the previous revision answers 404.
 
@@ -427,14 +474,16 @@ No check has been run for this plan, because nothing has been changed.
 ## Interfaces and Dependencies
 
 The endpoints are served by the `server/` repository, which builds them before this plan's
-milestone 2 can start. All are under `{SERVER_API_URL}/api/internal/tasks/`, require the header
-`x-task-internal-secret` and answer 401 without it. A body is the same JSON value the function
+milestone 2 can start. All but the blast's recipients are under
+`{SERVER_API_URL}/api/internal/tasks/`; the recipients are at
+`{SERVER_API_URL}/api/internal/outreach/recipients`. Every one requires the header
+`x-task-internal-secret` and answers 401 without it. A body is the same JSON value the function
 stores in Firebase today.
 
     GET   amplify-posts?campaign_id=&cursor=&limit=
             200 { rows: AmplifyPostRow[], next_cursor: string | null }
             404 when campaign_id is given and no such campaign exists
-    POST  blast-recipients
+    POST  /api/internal/outreach/recipients          (its own path, not under tasks/)
             body { product: "studio", regions: string[], cursor? }
               or { product: "amplify", states: string[], platforms: string[],
                    follower_count: [number, number], cursor? }
@@ -451,7 +500,9 @@ stores in Firebase today.
                        platform, media_id, link, short_link, last_performance, performance? }
     BlastRecipient = { id, email, name, tiktok_suggested_rate?, instagram_suggested_rate? }
 
-`last_performance` is the newest stored entry or null. `performance`, every stored entry, is
+Recipients arrive in order of creator id, and a recipient's `name` is the addressee's name on
+the creator's address, or empty. `last_performance` is the newest stored entry or null.
+`performance`, every stored entry, is
 present only for a post with no `media_id`.
 
 At the end of milestone 2 these exist in this repository:
@@ -464,7 +515,12 @@ At the end of milestone 2 these exist in this repository:
       export const listBlastRecipients = (request: OutreachRequest): Promise<BlastRecipient[]>
       export const storeBlastResult = (request: OutreachRequest, result: BlastResults): Promise<void>
 
-and `functions/creator-outreach/lib/scanner.ts` no longer exists.
+and `functions/creator-outreach/lib/scanner.ts` no longer exists. In `lib/email.ts`,
+`extractResults` takes the settled sends and returns the same `BlastResults`:
+
+    export const extractResults = (
+        settled: PromiseSettledResult<[SendGridResponse, unknown]>[],
+    ): BlastResults
 
 Each modern function is its own package, so the small client is written in each and not shared.
 
@@ -472,15 +528,16 @@ Each modern function is its own package, so the small client is written in each 
 
 [Authoritative contract](server/.agent/exec-plans/campaigns-rtdb-to-supabase.md#the-cross-repo-contract),
 in the `server/` repository on the branch `feature/campaigns-rtdb-migration-plan` (pull request 525
-of `crafted_web_api`). This plan relies on revision 5 of 2026-12-08, items C3 (the functions'
+of `crafted_web_api`). This plan relies on revision 8 of 2026-12-08, items C3 (the functions'
 door), C4 (the blast) and C6 (the order things ship).
 
 ## Non-Goals
 
 The functions are not given a database connection or a Supabase key. The legacy functions are not
 converted to TypeScript or moved to the modern template here. What a function computes does not
-change, and none of that logic moves to the server, with one exception by Gustavo's ruling: the
-blast's scan and matching of creators. The token, demographics and rate functions are not
+change, and none of that logic moves to the server, with two exceptions by Gustavo's rulings:
+the blast's scan and matching of creators moves to the server, and the blast counts each send's
+result on its own. Sending in groups is not added. The token, demographics and rate functions are not
 touched, and their reads under `users` stay direct. The blast's reads of the brand's name and
 email and of the admin prices stay direct too. The public,
 unauthenticated call the browser makes to the analytics function is left as it is; hardening it is
@@ -540,3 +597,19 @@ Gustavo ruled that the blast keeps this function's exact region comparison, carr
 server unchanged. The open decision in the `Decision Log` became a settled one, and milestone 2
 says the comparison moves as written. The fast-follow that moves creator social accounts is
 ticket 391 in the team's tracker. The contract did not change.
+
+## Revision note 7 — 2026-12-08, Gustavo
+
+Two rulings from Gustavo, recorded in the server plan's contract at revision 8. The blast's
+recipients are asked for at `/api/internal/outreach/recipients`, where earlier revisions had
+`blast-recipients` under `/api/internal/tasks/`; the header and the secret are the same. And a
+blast sends one invitation per email address: `listBlastRecipients` keeps the first recipient it
+was given for an address, compared trimmed and in lower case. `Decision Log`, milestone 2,
+`Interfaces and Dependencies`, the cited revision and `Progress` changed. A third ruling changes
+nothing here: a creator who is also a brand or admin account is invited like any other.
+
+Later the same night Gustavo added one change to this function that is not about where records
+live: the blast counts each send's result on its own, where one refused email fails the whole
+blast today. It is in `Surprises & Discoveries`, the `Decision Log`, milestone 2, `Validation and
+Acceptance`, `Interfaces and Dependencies` and `Non-Goals`. Sending in groups of 100 was discussed
+and not added.
