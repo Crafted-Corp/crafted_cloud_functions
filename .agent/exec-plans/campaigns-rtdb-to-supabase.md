@@ -76,9 +76,15 @@ recipients are and stops reading creators itself.
   this plan's draft pull request.
 - [x] (2026-12-08, late night) Gustavo started the implementation of milestone 2's first part for
   `creator-outreach`, on the branch `feature/outreach-server-recipients`.
-- [ ] Milestone 2, first part, `creator-outreach`: recipients from the server, one invitation per
-  email address, each send's result counted on its own. Built, checked, reviewed, pull request
-  open.
+- [x] (2026-12-08, late night) Milestone 2, first part, `creator-outreach`: recipients from the
+  server, one invitation per email address, each send's result counted on its own. Built on
+  `feature/outreach-server-recipients` and open as draft pull request 39; the server's side is
+  `crafted_web_api` pull request 567. One tech-lead review of both together found no defect on
+  this side. Nothing is deployed, and no blast has run against a deployed server yet. Evidence
+  in `Artifacts and Notes`.
+- [ ] Before pull request 39 merges: the server endpoint live in that environment, and the secret
+  `TASK_INTERNAL_SECRET` and the variable `SERVER_API_URL` set in the GitHub Environment of the
+  same name. By a person.
 - [ ] Milestone 2, second part, `creator-outreach`: the blast's result stored through the server.
 - [ ] Milestone 1: the list of every scheduler job that calls one of the five functions, in every
   hosting project. Read-only, by a person with Google Cloud access.
@@ -483,7 +489,24 @@ that name one of the paths in `Context and Orientation`:
 At `2788a2f` the count for `creator-outreach` is 1: `lib/scanner.ts` no longer names a path, and
 `function-handler.ts` still writes the blast's result.
 
-No check has been run for this plan, because nothing has been changed.
+Check evidence for the first part of milestone 2 (pull request 39, branch
+`feature/outreach-server-recipients`, head `e94c565`, base `dev` at `2788a2f`), 2026-12-08, Node
+22.22.0, Nx 22.7.7, on a worktree with its own `npm ci`. From the root: `npm run check:ci` exit 0
+in 3.4 s; `npm run typecheck` exit 0 in 3.6 s; `npm run test:ci` exit 0 in 3.9 s, with
+`creator-outreach` at 5 test files and 70 tests; `npm run build` exit 0 in 7.0 s. The commit
+hooks ran lint-staged, the tests of all four workspaces (228 tests) and commitlint. The pull
+request's workflow passed `quality`, `cold-start-smoke` and `build-preview`; the deploy jobs do
+not run on a pull request. The compiled function boots without the two new settings. Three
+deliberate breaks were each caught by a test and restored: no trim and lower-case on the email,
+`Promise.all` in place of `Promise.allSettled`, and no guard against a repeated cursor.
+
+What the build settled that this plan had left open. `SERVER_API_URL` is a GitHub Environment
+variable and `TASK_INTERNAL_SECRET` an Environment secret. The three deploy jobs stop when either
+is missing, so a function that would fail every blast is never shipped; until both are set in an
+environment its deploy job fails. The Sentry event for refused sends also carries the product,
+the brand id and the task or campaign id, and no address. The function's 200 answer lists the
+recipients in the server's shape. A page whose rate is not a number is rejected whole, and each
+request to the server times out after 30 seconds with no retry.
 
 ## Interfaces and Dependencies
 
@@ -641,3 +664,11 @@ is now done in two parts: the first needs only the server's recipients endpoint 
 built on a branch of its own, and the second, the result stored through the server, waits for the
 server's task endpoints. The authorization state, `Blocking decisions`, milestone 2, the cited
 contract revision (9, which pins the request's types and changes no rule) and `Progress` changed.
+
+## Revision note 10 — 2026-12-08, Gustavo
+
+The first part of milestone 2 for `creator-outreach` is built and open as draft pull request 39.
+`Progress` records it and adds the operator step that has to happen before it merges.
+`Artifacts and Notes` has the check evidence and the choices the build settled: which setting is
+a variable and which a secret, the deploy jobs' guard, what the Sentry event carries. Nothing
+else changed.
