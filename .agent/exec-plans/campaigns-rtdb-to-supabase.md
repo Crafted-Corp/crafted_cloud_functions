@@ -14,10 +14,12 @@ Worktree: `/home/gustavo/dev/crafted/.worktrees/feature/campaigns-rtdb-migration
 branch `feature/campaigns-rtdb-migration-plan`, cut from `origin/dev` at `23de82e` and brought forward to
 `2788a2f` on 2026-12-08. All edits happen there, never on `dev`.
 
-Authorization state: **plan written for review on 2026-12-07 and revised on 2026-12-08;
-implementation is not authorized.**
-Nothing here has been built. The plan is committed on this branch and open for review as a draft
-pull request.
+Authorization state: **Gustavo authorized the first part of milestone 2 for `creator-outreach` on
+2026-12-08: recipients from the server, one invitation per email address, and each send's result
+counted on its own. Nothing else is authorized.**
+That part is built on the branch `feature/outreach-server-recipients`, cut from `origin/dev`, in
+the worktree `.worktrees/feature/outreach-server-recipients-crafted_cloud_functions`, and has a
+pull request of its own. The plan stays on this branch and its draft pull request.
 
 ## Purpose / Big Picture
 
@@ -72,6 +74,12 @@ recipients are and stops reading creators itself.
   own, so one refused email no longer fails the whole blast. Milestone 2 for `creator-outreach`
   grew by that change to `lib/email.ts`. Both changes of the night are committed and pushed to
   this plan's draft pull request.
+- [x] (2026-12-08, late night) Gustavo started the implementation of milestone 2's first part for
+  `creator-outreach`, on the branch `feature/outreach-server-recipients`.
+- [ ] Milestone 2, first part, `creator-outreach`: recipients from the server, one invitation per
+  email address, each send's result counted on its own. Built, checked, reviewed, pull request
+  open.
+- [ ] Milestone 2, second part, `creator-outreach`: the blast's result stored through the server.
 - [ ] Milestone 1: the list of every scheduler job that calls one of the five functions, in every
   hosting project. Read-only, by a person with Google Cloud access.
 - [ ] Milestone 2: the three functions that stay read and write these records through the server.
@@ -138,10 +146,9 @@ recipients are and stops reading creators itself.
 
 ### Blocking decisions
 
-None is open in this repository. One that is open in the server plan stops part of this one:
-what happens to a creator deleted through the application, whose row stays in the server's
-database and who would be emailed by a blast that reads the database alone. Until it is ruled,
-milestone 2 does not switch `creator-outreach` to the server's recipients.
+None is open in this repository. The one in the server plan that stopped part of this plan was
+ruled on 2026-12-08: nothing is done now about a creator whose Firebase record was deleted and
+whose database row remains, and the blast's switch does not wait on it.
 
 The two decisions this plan was first written against were settled on 2026-12-08 and are recorded
 below: the Studio blast's test for the creator's task copy, and the removal of the two legacy
@@ -342,6 +349,13 @@ them out of `shipping_details` and `creator_socials` today; its reads of the bra
 admin prices are untouched. The second call sends the blast's result to the server, from
 `storeResults`, where it writes one Firebase path for Studio and two for Amplify today.
 
+This function's work is done in two parts, because the server's endpoints arrive in two parts.
+The first part needs only the recipients endpoint, which reads creators and does not wait for
+the server's seam: recipients from the server, one invitation per address, `lib/scanner.ts`
+deleted, and the change to how `lib/email.ts` waits, below. In that part `storeResults` still
+writes Firebase as it does today. The second part, the result stored through the server, follows
+when the server has the endpoints under `/api/internal/tasks/`.
+
 `lib/email.ts` also changes how it waits for SendGrid. Today both senders pass the whole array to
 `sgMail.send(personalizations, true)` (lines 157 and 210), which fails as one if any message is
 refused. After this change each message gets its own `sgMail.send` call, all started together as
@@ -528,7 +542,7 @@ Each modern function is its own package, so the small client is written in each 
 
 [Authoritative contract](server/.agent/exec-plans/campaigns-rtdb-to-supabase.md#the-cross-repo-contract),
 in the `server/` repository on the branch `feature/campaigns-rtdb-migration-plan` (pull request 525
-of `crafted_web_api`). This plan relies on revision 8 of 2026-12-08, items C3 (the functions'
+of `crafted_web_api`). This plan relies on revision 9 of 2026-12-08, items C3 (the functions'
 door), C4 (the blast) and C6 (the order things ship).
 
 ## Non-Goals
@@ -613,3 +627,17 @@ live: the blast counts each send's result on its own, where one refused email fa
 blast today. It is in `Surprises & Discoveries`, the `Decision Log`, milestone 2, `Validation and
 Acceptance`, `Interfaces and Dependencies` and `Non-Goals`. Sending in groups of 100 was discussed
 and not added.
+
+## Revision note 8 — 2026-12-08, Gustavo
+
+A wording correction under `Blocking decisions`, following the server plan's revision note 13: the
+creator in question is one whose Firebase record was deleted, by a direct call or by hand. No
+screen offers that delete. Nothing else changed.
+
+## Revision note 9 — 2026-12-08, Gustavo
+
+Gustavo started the implementation of one part of this plan. Milestone 2 for `creator-outreach`
+is now done in two parts: the first needs only the server's recipients endpoint and is being
+built on a branch of its own, and the second, the result stored through the server, waits for the
+server's task endpoints. The authorization state, `Blocking decisions`, milestone 2, the cited
+contract revision (9, which pins the request's types and changes no rule) and `Progress` changed.
