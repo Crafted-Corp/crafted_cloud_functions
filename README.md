@@ -243,8 +243,13 @@ gcloud run services update-traffic creator-outreach-<env> \
   --region=us-central1 --project="$GCP_PROJECT" --to-revisions=<previous-revision>=100
 ```
 
+That command holds only until the next deploy: a push to `dev` or a merge to `main` builds the
+current source again and routes traffic back to it. So revert this change on the branch as well,
+before anything else is merged there.
+
 Rolling the server back instead leaves this function with no recipients endpoint, so roll the
-function back first.
+function back first. The server's endpoint and its secret can stay deployed while the function is
+rolled back.
 
 ## TypeScript build-at-deploy mechanism
 
