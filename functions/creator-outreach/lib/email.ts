@@ -1,5 +1,5 @@
 /**
- * Email service — brand data fetch, Handlebars rendering, SendGrid bulk send.
+ * Email service — brand data fetch, Handlebars rendering, one SendGrid send per message.
  *
  * Brand data is fetched ONCE per request (not per-creator) and templates compile
  * at module load (cold start), not per-request.
@@ -11,8 +11,9 @@ import sgMail from "@sendgrid/mail";
 import type * as admin from "firebase-admin";
 import Handlebars from "handlebars";
 import { getCreatorTasksUrl, resolveEnvironment } from "./environment";
-import type { MatchedCreator } from "./scanner";
 import type { AmplifyOutreachRequest, OutreachRequest, StudioOutreachRequest } from "./schemas";
+import Sentry from "./sentry";
+import type { BlastRecipient } from "./taskClient";
 
 sgMail.setApiKey(process.env.SENDGRID_API_KEY as string);
 
@@ -80,7 +81,7 @@ interface SendGridResponse {
     headers: Record<string, string>;
 }
 
-type SendGridSendResult = Array<[SendGridResponse, unknown]>;
+type SettledSend = PromiseSettledResult<[SendGridResponse, unknown]>;
 
 const fetchBrandData = async (firebase: OutreachDatabase, brandId: string): Promise<BrandData> => {
     const [brandNameSnap, brandEmailSnap] = await Promise.all([
@@ -95,18 +96,46 @@ const fetchAdminPrices = async (firebase: OutreachDatabase): Promise<AdminPrices
     return snap.val();
 };
 
-export const extractResults = (result: SendGridSendResult, personalizationCount: number): BlastResults => {
-    const successfulEmails = result.filter((r) => r[0].statusCode === 202);
-    const messageIds = result
-        .map((r) => r[0].headers["x-message-id"])
+const isAccepted = (send: SettledSend): boolean => send.status === "fulfilled" && send.value[0].statusCode === 202;
+
+export const extractResults = (settled: SettledSend[]): BlastResults => {
+    const messageIds = settled
+        .map((send) => (send.status === "fulfilled" ? send.value[0].headers["x-message-id"] : undefined))
         .filter(Boolean)
         .join(",");
+    const sent = settled.filter(isAccepted).length;
 
-    return {
-        messages: messageIds,
-        sent: successfulEmails.length,
-        failed: personalizationCount - successfulEmails.length,
-    };
+    return { messages: messageIds, sent, failed: settled.length - sent };
+};
+
+const refusalStatusCode = (send: SettledSend): number | null => {
+    if (send.status === "fulfilled") return send.value[0].statusCode;
+    const code: unknown = send.reason?.code;
+    return typeof code === "number" ? code : null;
+};
+
+// A refusal's error can quote the recipient, so only its status code leaves this function.
+const reportRefusals = (data: OutreachRequest, settled: SettledSend[], results: BlastResults): void => {
+    if (results.failed === 0) return;
+    Sentry.captureMessage(`creator-outreach: ${results.failed} of ${settled.length} SendGrid sends refused`, {
+        level: "error",
+        extra: {
+            product: data.product,
+            brand_id: data.brand_id,
+            target_id: data.product === "studio" ? data.task.uid : data.campaign_id,
+            sent: results.sent,
+            failed: results.failed,
+            refusal_status_codes: settled.filter((send) => !isAccepted(send)).map(refusalStatusCode),
+        },
+    });
+};
+
+const sendEach = async (data: OutreachRequest, messages: EmailPersonalization[]): Promise<BlastResults> => {
+    if (messages.length === 0) return { messages: "", sent: 0, failed: 0 };
+    const settled = await Promise.allSettled(messages.map((message) => sgMail.send(message)));
+    const results = extractResults(settled);
+    reportRefusals(data, settled, results);
+    return results;
 };
 
 export const calculateAmplifySuggestedRate = (
@@ -120,18 +149,18 @@ export const calculateAmplifySuggestedRate = (
 const sendStudioEmails = async (
     firebase: OutreachDatabase,
     data: StudioOutreachRequest,
-    creators: MatchedCreator[],
+    recipients: BlastRecipient[],
 ): Promise<BlastResults> => {
     const brand = await fetchBrandData(firebase, data.brand_id);
     const applicationUrl = getCreatorTasksUrl(resolveEnvironment());
 
     const personalizations: EmailPersonalization[] = [];
 
-    for (const creator of creators) {
-        if (!creator.email) continue;
+    for (const recipient of recipients) {
+        if (!recipient.email) continue;
 
         const html = studioTemplate({
-            name: creator?.shipping_details?.fullname ?? "",
+            name: recipient.name,
             brand_name: brand.brandName || "",
             brand_email: brand.brandEmail || "",
             task_name: data.task.name || "",
@@ -145,26 +174,19 @@ const sendStudioEmails = async (
 
         personalizations.push({
             from: FROM,
-            to: creator.email,
+            to: recipient.email,
             subject: `You've been invited to ${brand.brandName}'s Studio brief!`,
             html,
         });
     }
 
-    if (personalizations.length > 0) {
-        // SendGrid types send() as resolving to a single [ClientResponse, {}] tuple, but with
-        // isMultiple=true it actually resolves to an array of per-message [response, body] tuples.
-        const result = (await sgMail.send(personalizations, true)) as unknown as SendGridSendResult;
-        return extractResults(result, personalizations.length);
-    }
-
-    return { messages: "", sent: 0, failed: 0 };
+    return sendEach(data, personalizations);
 };
 
 const sendAmplifyEmails = async (
     firebase: OutreachDatabase,
     data: AmplifyOutreachRequest,
-    creators: MatchedCreator[],
+    recipients: BlastRecipient[],
 ): Promise<BlastResults> => {
     const brand = await fetchBrandData(firebase, data.brand_id);
     const prices = await fetchAdminPrices(firebase);
@@ -172,11 +194,11 @@ const sendAmplifyEmails = async (
 
     const personalizations: EmailPersonalization[] = [];
 
-    for (const creator of creators) {
-        if (!creator.email) continue;
+    for (const recipient of recipients) {
+        if (!recipient.email) continue;
 
-        const tiktokSuggestedRate = creator?.creator_socials?.tiktok?.performance?.suggestedRate;
-        const instagramSuggestedRate = creator?.creator_socials?.instagram?.suggested_rate;
+        const tiktokSuggestedRate = recipient.tiktok_suggested_rate;
+        const instagramSuggestedRate = recipient.instagram_suggested_rate;
 
         // Skip creators without any rate data
         if (!tiktokSuggestedRate && !instagramSuggestedRate) continue;
@@ -188,7 +210,7 @@ const sendAmplifyEmails = async (
         );
 
         const html = amplifyTemplate({
-            name: creator?.shipping_details?.fullname ?? "",
+            name: recipient.name,
             brand_name: brand.brandName || "",
             brand_email: brand.brandEmail || "",
             message: data.message || "",
@@ -199,26 +221,20 @@ const sendAmplifyEmails = async (
 
         personalizations.push({
             from: FROM,
-            to: creator.email,
+            to: recipient.email,
             subject: `You've been invited to ${brand.brandName}'s campaign!`,
             html,
         });
     }
 
-    if (personalizations.length > 0) {
-        // See sendStudioEmails: SendGrid's declared multiple-send return shape is inaccurate.
-        const result = (await sgMail.send(personalizations, true)) as unknown as SendGridSendResult;
-        return extractResults(result, personalizations.length);
-    }
-
-    return { messages: "", sent: 0, failed: 0 };
+    return sendEach(data, personalizations);
 };
 
 export const sendOutreachEmails = async (
     firebase: OutreachDatabase,
     data: OutreachRequest,
-    creators: MatchedCreator[],
+    recipients: BlastRecipient[],
 ): Promise<BlastResults> => {
-    if (data.product === "studio") return sendStudioEmails(firebase, data, creators);
-    return sendAmplifyEmails(firebase, data, creators);
+    if (data.product === "studio") return sendStudioEmails(firebase, data, recipients);
+    return sendAmplifyEmails(firebase, data, recipients);
 };

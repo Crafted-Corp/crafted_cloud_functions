@@ -11,14 +11,14 @@ const h = vi.hoisted(() => {
         ref,
         database,
         captureException: vi.fn(),
-        scanCreators: vi.fn(),
+        listBlastRecipients: vi.fn(),
         sendOutreachEmails: vi.fn(),
     };
 });
 
 vi.mock("../lib/firebase", () => ({ default: { database: h.database } }));
 vi.mock("../lib/sentry", () => ({ default: { captureException: h.captureException } }));
-vi.mock("../lib/scanner", () => ({ scanCreators: h.scanCreators }));
+vi.mock("../lib/taskClient", () => ({ listBlastRecipients: h.listBlastRecipients }));
 vi.mock("../lib/email", () => ({ sendOutreachEmails: h.sendOutreachEmails }));
 
 import { creatorOutreach } from "../function-handler";
@@ -62,7 +62,7 @@ const amplifyBody = {
     states: ["USA"],
 };
 
-const matched = [{ id: "c1", email: "c1@x.com" }];
+const matched = [{ id: "c1", email: "c1@x.com", name: "Cee One" }];
 const blastResults = { messages: "m1", sent: 1, failed: 0 };
 
 let logSpy: ReturnType<typeof vi.spyOn>;
@@ -83,20 +83,20 @@ afterEach(() => {
 });
 
 describe("creatorOutreach", () => {
-    it("returns 400 without scanning or emailing when the body is invalid", async () => {
+    it("returns 400 without asking for recipients or emailing when the body is invalid", async () => {
         const res = await invoke({ product: "studio" });
 
         expect(res.status).toHaveBeenCalledWith(400);
         expect(res.json).toHaveBeenCalledWith(
             expect.objectContaining({ status: "400", statuscode: "-1", message: "Validation failed" }),
         );
-        expect(h.scanCreators).not.toHaveBeenCalled();
+        expect(h.listBlastRecipients).not.toHaveBeenCalled();
         expect(h.sendOutreachEmails).not.toHaveBeenCalled();
         expect(warnSpy).toHaveBeenCalled();
     });
 
     it("returns 200 with the full response envelope on a valid studio body", async () => {
-        h.scanCreators.mockResolvedValue(matched);
+        h.listBlastRecipients.mockResolvedValue(matched);
         h.sendOutreachEmails.mockResolvedValue(blastResults);
 
         const res = await invoke(studioBody);
@@ -113,7 +113,7 @@ describe("creatorOutreach", () => {
     });
 
     it("writes the studio invites to tasks/<uid>/invites", async () => {
-        h.scanCreators.mockResolvedValue(matched);
+        h.listBlastRecipients.mockResolvedValue(matched);
         h.sendOutreachEmails.mockResolvedValue(blastResults);
 
         await invoke(studioBody);
@@ -123,7 +123,7 @@ describe("creatorOutreach", () => {
     });
 
     it("writes the amplify invites to BOTH the brand-scoped and top-level campaign paths", async () => {
-        h.scanCreators.mockResolvedValue(matched);
+        h.listBlastRecipients.mockResolvedValue(matched);
         h.sendOutreachEmails.mockResolvedValue(blastResults);
 
         await invoke(amplifyBody);
@@ -135,10 +135,27 @@ describe("creatorOutreach", () => {
         });
     });
 
-    it("captures the error and returns 500 when scanning throws", async () => {
-        h.scanCreators.mockRejectedValue(new Error("scan boom"));
+    it.each([
+        ["studio", studioBody],
+        ["amplify", amplifyBody],
+    ] as const)("asks the server for the %s blast's recipients and emails exactly those", async (_product, body) => {
+        h.listBlastRecipients.mockResolvedValue(matched);
+        h.sendOutreachEmails.mockResolvedValue(blastResults);
 
-        const res = await invoke(studioBody);
+        await invoke(body);
+
+        expect(h.listBlastRecipients).toHaveBeenCalledTimes(1);
+        expect(h.listBlastRecipients).toHaveBeenCalledWith(expect.objectContaining(body));
+        expect(h.sendOutreachEmails).toHaveBeenCalledWith(expect.anything(), expect.objectContaining(body), matched);
+    });
+
+    it.each([
+        ["studio", studioBody],
+        ["amplify", amplifyBody],
+    ] as const)("captures the error and returns 500 without sending or storing when the %s recipients request fails", async (_product, body) => {
+        h.listBlastRecipients.mockRejectedValue(new Error("recipients boom"));
+
+        const res = await invoke(body);
 
         expect(h.captureException).toHaveBeenCalled();
         expect(res.status).toHaveBeenCalledWith(500);
@@ -148,10 +165,13 @@ describe("creatorOutreach", () => {
                 message: "An unexpected error occurred during creator outreach.",
             }),
         );
+        expect(h.sendOutreachEmails).not.toHaveBeenCalled();
+        expect(h.refSet).not.toHaveBeenCalled();
+        expect(h.refUpdate).not.toHaveBeenCalled();
     });
 
     it("logs the processing start line and the completion summary on the happy path", async () => {
-        h.scanCreators.mockResolvedValue(matched);
+        h.listBlastRecipients.mockResolvedValue(matched);
         h.sendOutreachEmails.mockResolvedValue(blastResults);
 
         await invoke(studioBody);

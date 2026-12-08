@@ -161,11 +161,17 @@ jobs:
         env:
           SENDGRID_API_KEY: ${{ secrets.SENDGRID_API_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SERVER_API_URL: ${{ vars.SERVER_API_URL }}
+          TASK_INTERNAL_SECRET: ${{ secrets.TASK_INTERNAL_SECRET }}
         run: |
+          : "${SERVER_API_URL:?Set the SERVER_API_URL variable in the dev GitHub Environment}"
+          : "${TASK_INTERNAL_SECRET:?Set the TASK_INTERNAL_SECRET secret in the dev GitHub Environment}"
           cat > env.yaml <<EOF
           NODE_ENV: "dev"
           SENDGRID_API_KEY: "${SENDGRID_API_KEY}"
           SENTRY_DSN: "${SENTRY_DSN}"
+          SERVER_API_URL: "${SERVER_API_URL}"
+          TASK_INTERNAL_SECRET: "${TASK_INTERNAL_SECRET}"
           LOG_EXECUTION_ID: "true"
           EOF
 
@@ -218,11 +224,17 @@ jobs:
         env:
           SENDGRID_API_KEY: ${{ secrets.SENDGRID_API_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+          SERVER_API_URL: ${{ vars.SERVER_API_URL }}
+          TASK_INTERNAL_SECRET: ${{ secrets.TASK_INTERNAL_SECRET }}
         run: |
+          : "${SERVER_API_URL:?Set the SERVER_API_URL variable in the staging GitHub Environment}"
+          : "${TASK_INTERNAL_SECRET:?Set the TASK_INTERNAL_SECRET secret in the staging GitHub Environment}"
           cat > env.yaml <<EOF
           NODE_ENV: "staging"
           SENDGRID_API_KEY: "${SENDGRID_API_KEY}"
           SENTRY_DSN: "${SENTRY_DSN}"
+          SERVER_API_URL: "${SERVER_API_URL}"
+          TASK_INTERNAL_SECRET: "${TASK_INTERNAL_SECRET}"
           LOG_EXECUTION_ID: "true"
           EOF
 

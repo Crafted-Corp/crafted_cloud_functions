@@ -5,10 +5,10 @@ import type * as admin from "firebase-admin";
 import type { BlastResults } from "./lib/email";
 import { sendOutreachEmails } from "./lib/email";
 import firebase from "./lib/firebase";
-import { scanCreators } from "./lib/scanner";
 import type { OutreachRequest } from "./lib/schemas";
 import { outreachRequestSchema } from "./lib/schemas";
 import Sentry from "./lib/sentry";
+import { listBlastRecipients } from "./lib/taskClient";
 
 const corsHandler = cors({ origin: true });
 
@@ -46,21 +46,21 @@ const creatorOutreach: HttpFunction = (req, res) => {
             const target = data.product === "studio" ? `task=${data.task.uid}` : `campaign=${data.campaign_id}`;
             console.log(`creator-outreach: processing ${data.product} blast (brand=${data.brand_id} ${target})`);
 
-            const matchingCreators = await scanCreators(firebase, data);
+            const recipients = await listBlastRecipients(data);
 
-            const blastResults = await sendOutreachEmails(firebase, data, matchingCreators);
+            const blastResults = await sendOutreachEmails(firebase, data, recipients);
 
             await storeResults(firebase, data, blastResults);
 
             console.log(
-                `creator-outreach: completed ${data.product} blast (brand=${data.brand_id} ${target}) — matched=${matchingCreators.length} sent=${blastResults.sent} failed=${blastResults.failed}`,
+                `creator-outreach: completed ${data.product} blast (brand=${data.brand_id} ${target}) — matched=${recipients.length} sent=${blastResults.sent} failed=${blastResults.failed}`,
             );
             return res.status(200).json({
                 status: "200",
                 statuscode: "1",
                 message: data.message || "",
-                length: matchingCreators.length,
-                data: matchingCreators,
+                length: recipients.length,
+                data: recipients,
                 blastResults,
             });
         } catch (error) {

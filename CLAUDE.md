@@ -33,7 +33,7 @@ dev → main
 
 ```
 functions/
-├── creator-outreach/              ← Studio + Amplify outreach (scan, email, store results)
+├── creator-outreach/              ← Studio + Amplify outreach (recipients from the server, email, store results)
 ├── refresh-instagram-rates/       ← Monthly Instagram suggested-rate refresh (TypeScript template)
 ├── refresh-tiktok-rates/          ← Monthly TikTok suggested-rate refresh (TypeScript template)
 ├── getBalancedUsers/              ← Retrieves users with balances
@@ -93,9 +93,11 @@ Full design context: `.agent/exec-plans/creator-outreach-modernization.md`.
   prod promotion (function `creator-outreach-prod`), gated by the `prod` GitHub Environment's
   required reviewer. The shared deploy config (`GCP_PROJECT`, `GCP_REGION`, `GCP_SA_KEY`) plus the
   `SENDGRID_API_KEY` and `SENTRY_DSN` runtime secrets are **repo-level** (set once — identical
-  across all envs). The **only per-env secret is `FIREBASE_SA_KEY`** (the dev/staging/prod Firebase
-  data projects genuinely differ); it stays in the three GitHub Environments (`dev`/`staging`/`prod`)
-  along with the `prod` required-reviewer gate. A repo-level `secrets.*` value is still picked up by
+  across all envs). The **per-env values** are the `FIREBASE_SA_KEY` and `TASK_INTERNAL_SECRET`
+  secrets and the `SERVER_API_URL` variable (each env has its own Firebase data project and its own
+  `server`, which answers the blast's recipients); they stay in the three GitHub Environments
+  (`dev`/`staging`/`prod`) along with the `prod` required-reviewer gate. README "Recipients from
+  the server" has the operator steps. A repo-level `secrets.*` value is still picked up by
   jobs that declare `environment:` (GitHub precedence is environment → repository) — see the
   "Secrets & Variables Matrix" in the ExecPlan.
 
@@ -145,7 +147,7 @@ in `lib/firebase.ts` and the Sentry `environment`.
 | Trigger | HTTP |
 | Resources / concurrency / timeout / max | 2 vCPU, 4Gi, concurrency 1, 3600s, max 50 |
 | Runtime service account | default compute `<PROJECT_NUMBER>-compute@developer.gserviceaccount.com` |
-| Runtime env | `NODE_ENV=<dev\|staging\|prod>`, `LOG_EXECUTION_ID=true` |
+| Runtime env | `NODE_ENV=<dev\|staging\|prod>`, `LOG_EXECUTION_ID=true`, `SERVER_API_URL`, `TASK_INTERNAL_SECRET` |
 | Auth | `--allow-unauthenticated` (public `allUsers` invoker) in all 3 envs — hardening deferred to ticket [353] / `server/.agent/exec-plans/creator-outreach-auth.md` |
 | Firebase **data** project (per `NODE_ENV`) | `crafted-dev-v1` / `crafted-staging-v1` / `crafted-v1` — still per-env, selected in `lib/firebase.ts`; NOT the deploy `--project` |
 

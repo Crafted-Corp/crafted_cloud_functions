@@ -53,9 +53,9 @@ Each **legacy** function folder contains:
 
 Each folder inside `functions/` is a separate Google Cloud Function:
 
-1. **creator-outreach**: Unified Studio + Amplify creator outreach — scans the Firebase user
-   base, sends personalized SendGrid emails, and stores blast results. The `server` API calls it
-   fire-and-forget when a brand starts a creator blast. (Modern reference — see below.)
+1. **creator-outreach**: Unified Studio + Amplify creator outreach — asks the `server` API for the
+   blast's recipients, sends personalized SendGrid emails, and stores blast results. The `server`
+   API calls it fire-and-forget when a brand starts a creator blast. (Modern reference — see below.)
 2. **getBalancedUsers**: Retrieves a list of users with their balances.
 3. **loadUsers**: Loads and reformats user data.
 4. **processInstagramComments**: Processes comments from Instagram posts.
@@ -128,7 +128,9 @@ manual per-environment deploy and the production promotion.
 - **Resources:** 2 vCPU, 4Gi memory, concurrency 1, timeout 3600s, max 50 instances.
 - **Runtime service account:** the project's default compute SA
   (`<PROJECT_NUMBER>-compute@developer.gserviceaccount.com`).
-- **Runtime env vars:** `NODE_ENV` (`dev` | `staging` | `prod`) and `LOG_EXECUTION_ID=true`.
+- **Runtime env vars:** `NODE_ENV` (`dev` | `staging` | `prod`), `LOG_EXECUTION_ID=true`,
+  `SERVER_API_URL` and `TASK_INTERNAL_SECRET` (see
+  [Recipients from the server](#recipients-from-the-server)).
 
 Besides the two rate functions ([Monthly rate refresh](#monthly-rate-refresh)), every other
 function in `functions/` is still on the legacy per-directory JavaScript pattern described above.
@@ -178,11 +180,13 @@ The shared deploy config is **repo-level** (set once): `GCP_PROJECT` (the one ho
 `SENDGRID_API_KEY`, and `SENTRY_DSN` secrets. The two runtime keys live at the repository level
 because they are **identical across all environments** — one SendGrid key and one Sentry DSN serve
 dev, staging, and prod alike (one DSN still separates events by env because `lib/sentry.ts` sets
-Sentry's `environment` from `NODE_ENV`). The **only per-env secret is `FIREBASE_SA_KEY`**, because
-the dev/staging/prod Firebase **data** projects genuinely differ. Three GitHub Environments —
-`dev`, `staging`, and `prod` — hold that `FIREBASE_SA_KEY` and, on `prod`, the required-reviewer
-protection rule. If one env ever needs a different SendGrid/Sentry value, add an environment-level
-secret of the same name — GitHub resolves `secrets.*` as environment → repository, so it overrides
+Sentry's `environment` from `NODE_ENV`). The **per-env values** are the `FIREBASE_SA_KEY` and
+`TASK_INTERNAL_SECRET` secrets and the `SERVER_API_URL` variable, because each environment has its
+own Firebase **data** project and its own `server` deployment. Three GitHub Environments — `dev`,
+`staging`, and `prod` — hold those three values and, on `prod`, the required-reviewer protection
+rule. A deploy stops before `gcloud` runs when `SERVER_API_URL` or `TASK_INTERNAL_SECRET` is
+empty. If one env ever needs a different SendGrid/Sentry value, add an environment-level secret of
+the same name — GitHub resolves `secrets.*` as environment → repository, so it overrides
 the repo-level one with no workflow change. The full list is the **Secrets & Variables Matrix** in
 `.agent/exec-plans/creator-outreach-modernization.md`.
 
@@ -202,6 +206,45 @@ so neither runs on a pull request.
 `workflow_dispatch`-only and runs in the `prod` GitHub Environment, which is configured with a
 **required reviewer** — the run pauses for a human approval before it deploys
 `creator-outreach-prod` into the same shared hosting project.
+
+## Recipients from the server
+
+The function does not read the Firebase `users` collection. It asks the `server` API for a blast's
+recipients at `POST {SERVER_API_URL}/api/internal/outreach/recipients`, authenticated with the
+`x-task-internal-secret` header, and follows the answer's cursor to the last page. The server
+decides who matches the blast's regions, follower range and platforms. The function sends one
+invitation per email address.
+
+The function fails closed: when `SERVER_API_URL` is empty, `TASK_INTERNAL_SECRET` is shorter than
+32 characters, or the server answers anything but a valid 200, the blast answers 500, reports to
+Sentry, sends no email and stores no invite result. It never falls back to scanning Firebase.
+
+**Operator steps, per environment (`dev`, `staging`, `prod`):**
+
+1. Ship the server first: its `/api/internal/outreach/recipients` endpoint, with its
+   `TASK_INTERNAL_SECRET` config var set, must be live in that environment before this function
+   deploys there.
+2. In the repository's GitHub Environment of the same name, set the **secret**
+   `TASK_INTERNAL_SECRET` to exactly the server's value (at least 32 characters; use a random hex
+   or base64url string, since the deploy writes it into a quoted YAML value), and the
+   **variable** `SERVER_API_URL` to that environment's server origin with no path (for example
+   `https://<server-host>`).
+3. Deploy the function as usual (push to `dev`, merge to `main`, or the production promotion).
+
+**A mismatch** (wrong secret, wrong URL, or the server endpoint not yet live) shows as every blast
+answering 500 with a Sentry event from the recipients request, and no `invites` result stored for
+the task or campaign. No email is sent, so a retried blast after the fix does not double-send.
+
+**Rollback** is rolling this function back to its previous revision, which scans Firebase itself
+and ignores the two settings:
+
+```bash
+gcloud run services update-traffic creator-outreach-<env> \
+  --region=us-central1 --project="$GCP_PROJECT" --to-revisions=<previous-revision>=100
+```
+
+Rolling the server back instead leaves this function with no recipients endpoint, so roll the
+function back first.
 
 ## TypeScript build-at-deploy mechanism
 
@@ -305,6 +348,8 @@ cat > env.yaml <<'EOF'
 NODE_ENV: "dev"                 # dev | staging | prod
 SENDGRID_API_KEY: "SG.xxxx"
 SENTRY_DSN: "https://xxxx"
+SERVER_API_URL: "https://<this env's server origin>"
+TASK_INTERNAL_SECRET: "<the same value as the server's TASK_INTERNAL_SECRET>"
 LOG_EXECUTION_ID: "true"
 EOF
 
