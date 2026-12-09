@@ -104,10 +104,19 @@ recipients are and stops reading creators itself.
 
 - [x] (2026-12-09) Gustavo authorized modernizing `refreshAllCampaignAnalytics` and its
   delivery workflows on the same code branch and draft PR 39.
-- [ ] Port campaign analytics to the TypeScript workspace pattern and check deploy packaging,
-  handler parity and deployment gates.
+- [x] (2026-12-09) Port campaign analytics to the TypeScript workspace pattern and check deploy
+  packaging, handler parity and deploy gates. Draft PR 39 carries the implementation at
+  `d156e72`.
+- [ ] Operator rollout. Configure the analytics Environment settings, verify that the server
+  endpoints are live on dev, and compare a representative dev run against the production time
+  limit before promotion.
 
 ## Surprises & Discoveries
+
+- The existing analytics loop accumulates post queues across tasks. A two-task local
+  characterization at `29bbf30` appended three performance entries, totaled 12 views and
+  counted five clicks and two submitted posts. The workspace migration preserves that behavior
+  while moving its verification into the modern suite.
 
 - An active campaign with at least one task and zero posts used to get zero realtime totals and
   a zero historical point. Completed campaigns and campaigns with no tasks skipped both writes.
@@ -203,6 +212,17 @@ functions.
 
 ### Settled decisions
 
+- Decision: Use the modern functions workspace and Node 22 deployment pattern for
+  `refreshAllCampaignAnalytics`, with the existing production name and HTTP entry point.
+  Rationale: The dashboard and scheduled job already call that name. Separate dev and staging
+  targets can exercise the same build with matching Firebase and server environments.
+  Date/Author: 2026-12-09, Gustavo's modernization request.
+- Decision: Keep Scheduler management with the existing runbook. Validate cold start with a
+  localhost preflight, which returns before analytics begins.
+  Rationale: Existing job targets already point to the production function, and a GET would
+  start a run.
+  Date/Author: 2026-12-09, Codex.
+
 - Decision: Build all three adapters with local server doubles. Server deployment and credentials are operator gates before merge. The two legacy folders stay until a separate cutover request.
   Date/Author: 2026-12-09, Gustavo.
 
@@ -251,8 +271,8 @@ functions.
   afterwards, so there is nothing left for it to write. The second does the work of
   `process-instagram-comments`, which milestone 2 changes.
   Date/Author: 2026-12-08, Gustavo.
-- Decision: `refreshAllCampaignAnalytics` is edited in place, in its existing `.js` files, and is
-  not rewritten on the modern template as part of this work.
+- Initial decision, superseded by the 2026-12-09 follow-up: ship the task API adapter in the
+  existing analytics JavaScript files.
   Rationale: the workspace rule is that an existing `.js` file stays `.js` and that conversion is
   its own task. The change needed here fits in the two files the function already has. No new `.js`
   file is created. If the edit turns out to need a new file, that file is TypeScript and the
@@ -267,7 +287,10 @@ functions.
 
 ## Outcomes & Retrospective
 
-The three function changes and deploy guards are in draft pull request 39. Local tests use
+The three function changes and deploy guards are in draft pull request 39. Campaign analytics
+now uses the same TypeScript workspace and Node 22 build as the other modern functions. The new
+workflows validate pull requests and deploy private dev and staging targets from their base
+branches. Production promotion uses the existing dashboard and Scheduler endpoint. Local tests use
 server doubles while the server routes are built. The operator checks and pre-rehearsal rollout
 are pending. The pause and resume lists are ready for the server runbook.
 
@@ -284,11 +307,10 @@ that moves.
 ## Context and Orientation
 
 This repository holds Google Cloud Functions for Crafted's legacy stack. Each folder under
-`functions/` is one function. Four of them are the modern kind: TypeScript, checked and tested from
-the repository root, deployed by a workflow in `.github/workflows/`. They are `creator-outreach`,
-`process-instagram-comments`, `refresh-instagram-rates` and `refresh-tiktok-rates`. The other seven
-are the legacy kind: plain JavaScript with their own `package.json`, uploaded and deployed by hand,
-and called by Google Cloud Scheduler jobs that are not described in this repository.
+`functions/` is one function. Five packages use TypeScript, repository-wide checks and deployment
+workflows. They are `creator-outreach`, `process-instagram-comments`, `refresh-instagram-rates`,
+`refresh-tiktok-rates` and `refreshAllCampaignAnalytics`. The remaining six use standalone
+JavaScript packages. The trace below describes the original Firebase source at `23de82e`.
 
 All of them talk to Firebase Realtime Database through the Admin SDK. Firebase is one large JSON
 tree addressed by path. The records this plan is about live at these paths:
@@ -379,16 +401,12 @@ today (line 193) and sends the comments through the second where it writes them 
 `function-handler.ts` passes `campaign_id` through where it reads one campaign today (line 24); an
 unknown campaign stays a 404. The token read is untouched.
 
-In `functions/refreshAllCampaignAnalytics`, edit `campaign.js` so that both branches, the single
-campaign and the batch loop, ask the server for rows and rebuild from them the object
-`processCampaignAnalytics` already takes: a campaign with `status` and `brand_id`, its `tasks` keyed
-by id, and under each its `posts` keyed by id, each post carrying what the row carries. In
-`utils.js`, the three places that read earlier performance take it from the post instead, where the
-row put it, and the bodies of the three writing functions become one request each: append a
-performance entry, append a history point, merge the totals. Those requests are awaited, which the
-Firebase writes are not today; a run takes longer, and the function's time limit is checked on dev
-with a campaign that has many posts. The GET with `campaign_id` keeps working exactly as the brand
-dashboard calls it, with the same CORS answer.
+The initial analytics adapter asked the server for rows and rebuilt the campaign, task and post
+grouping used by the analytics calculations. It took earlier performance from the row and
+awaited an append for a performance entry and history point and a merge for realtime totals.
+The follow-up ports that adapter to the TypeScript workspace, including the brand dashboard
+GET with `campaign_id` and its CORS behavior. Awaited writes can lengthen a run, so the operator
+checks runtime on dev with a campaign that has many posts.
 
 In `functions/creator-outreach`, add `lib/taskClient.ts` with two calls. The first asks the server
 for the blast's recipients, passing the criteria the request carries and following `next_cursor`
@@ -421,10 +439,9 @@ and the refusals' status codes, and no address. A blast takes no longer, because
 leave together; sending them in groups is not part of this change.
 
 Each of the three gains two settings: `SERVER_API_URL`, the base address of the server for that
-environment, and `TASK_INTERNAL_SECRET`. For the two modern functions the secret is added to each
-GitHub environment and passed by the deploy workflow as `FIREBASE_SA_KEY` is. For the legacy
-function an operator sets both on the deployed function, following the README's *Inspect and
-deploy*.
+environment, and `TASK_INTERNAL_SECRET`. Each modern workflow reads the variable and secret from its matching GitHub Environment.
+The analytics deployment also reads the Bitly token and validates the Firebase key against
+the intended data project. The README covers the operator setup.
 
 ### Milestone 2 follow-up, modernize analytics packaging and delivery
 
@@ -481,12 +498,10 @@ The checks for milestone 2. The root scripts cover the modern functions:
     npm run test:ci
     npm run build
 
-They do not exercise the legacy handlers. For `refreshAllCampaignAnalytics`:
+The root scripts include the modern analytics workspace. For legacy functions still covered by
+the shared harness:
 
-    node --check functions/refreshAllCampaignAnalytics/campaign.js
-    node --check functions/refreshAllCampaignAnalytics/utils.js
-    node --experimental-strip-types --test __tests__/legacySocialFunctions.test.ts \
-      functions/refreshAllCampaignAnalytics/__tests__/utils.test.ts
+    node --experimental-strip-types --test __tests__/legacySocialFunctions.test.ts
 
 The search that milestones 2 and 3 are measured by:
 
@@ -543,7 +558,19 @@ store nothing until theirs is updated.
 
 ## Artifacts and Notes
 
-Milestone 2 final source is commit `29bbf30` on draft pull request 39. On 2026-12-09,
+The analytics modernization is commit `d156e72` in draft PR 39. On Node 22.22.0 and npm 10.9.4,
+the five-workspace checks passed on 2026-12-09. `npm run check:ci` took 2.180 s,
+`npm run typecheck` 5.886 s, `npm run test:ci` 6.189 s and `npm run build` 4.832 s.
+Vitest passed 287 tests in 23 files, including 43 analytics tests. The remaining seven cases
+in the shared legacy harness passed. Standalone `npm ci` installed 386 packages in 5 s and
+`npm run gcp-build` passed in 1.878 s. The compiled local preflight returned HTTP 204 in
+1.692 s with a synthetic Firebase key. The deployment action tests used a gcloud stub. Both GitHub runs for the draft passed quality,
+cold start and the Google Node 22 buildpack preview. The analytics previews took 1m03s and
+1m05s. GitHub skipped all deploy jobs on the feature branch and draft PR.
+The integrated review rechecked older performance metadata, omitted nullable post fields
+and the production traffic promotion and rollback paths.
+
+The first complete milestone 2 adapter is commit `29bbf30` on draft pull request 39. On 2026-12-09,
 Node 22.22.0 and npm 10.9.4 with the worktree's independent install, the modern workspace
 checks against local doubles exited 0. The commands and measured durations were
 `npm run check:ci` 3.237 s, `npm run typecheck` 3.880 s, `npm run test:ci` 3.733 s
@@ -557,8 +584,7 @@ cold-start smoke and build-preview jobs passed. Deployment jobs were skipped.
 A combined technical review checked both implementation streams. The fixes on this branch
 restored URL inference when a legacy Instagram post has a null platform and clarified
 recovery when invitations were sent before a failed result write. Both were rechecked locally.
-Hosted function checks, runtime confirmation for the legacy target and an elapsed-time
-measurement on a dev-only run remain operator work.
+Hosted function checks and an elapsed-time measurement on dev-only data remain operator work.
 
 The trace of 2026-12-07 at `23de82e`, counting the files in each function folder (tests excluded)
 that name one of the paths in `Context and Orientation`:
@@ -656,8 +682,7 @@ door), C4 (the blast) and C6 (the order things ship).
 
 ## Non-Goals
 
-The functions are not given a database connection or a Supabase key. The legacy functions are not
-converted to TypeScript or moved to the modern template here. What a function computes does not
+The functions are not given a database connection or a Supabase key. The two functions scheduled for removal keep their existing packaging until that work. What a function computes does not
 change, and none of that logic moves to the server, with two exceptions by Gustavo's rulings:
 the blast's scan and matching of creators moves to the server, and the blast counts each send's
 result on its own. Sending in groups is not added. The token, demographics and rate functions are not
@@ -790,3 +815,10 @@ pre-rehearsal rollout. The authority link points directly to the server plan's c
 Gustavo authorized modernizing campaign analytics and setting up its CI/CD. The follow-up
 milestone on draft PR 39 covers the standalone TypeScript build and the environment workflows.
 The production entry point and existing Scheduler job are kept for their current callers.
+
+## Revision note 16 — 2026-12-09, Codex
+
+Reconciled the live plan with the validated Node 22 and TypeScript modernization on draft PR 39.
+Recorded packaging and cold-start evidence, the measured legacy aggregation behavior and the
+remaining environment, endpoint and timing gates. The README records the operator promotion and
+recovery steps.
