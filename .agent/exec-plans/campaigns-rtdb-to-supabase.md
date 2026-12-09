@@ -86,13 +86,19 @@ recipients are and stops reading creators itself.
   `TASK_INTERNAL_SECRET` and the variable `SERVER_API_URL` set in the GitHub Environment of the
   same name. By a person.
 - [ ] Milestone 2, second part, `creator-outreach`: the blast's result stored through the server.
-- [ ] Milestone 1: the list of every scheduler job that calls one of the five functions, in every
-  hosting project. Read-only, by a person with Google Cloud access.
+- [x] (2026-12-09) Milestone 1: the deployed functions and the scheduler jobs were listed in the
+  three Crafted projects, read-only, with `gcloud` under the access Gustavo set up that morning
+  for this purpose. No function was invoked and no setting was read except each modern function's
+  `NODE_ENV`. The table is in `Artifacts and Notes`, and what it changed is in `Surprises &
+  Discoveries`.
 - [ ] Milestone 2: the three functions that stay read and write these records through the server.
   Ships before the cutover.
 - [ ] Milestone 3: the two legacy functions are removed from production and from the repository,
   in the cutover window.
-- [ ] Milestone 4: the pause list and the switch-back list for the cutover night, handed to the
+- [x] (2026-12-09) Milestone 4, the lists: written from the table, in `Artifacts and Notes`. The
+  hand-over to the server plan's runbook waits for that runbook (its step 16).
+- [ ] Milestone 4, remaining: the two lists copied into the server plan's runbook when it is
+  written. Original item: the pause list and the switch-back list for the cutover night, handed to the
   server plan's runbook.
 
 ## Surprises & Discoveries
@@ -147,6 +153,24 @@ recipients are and stops reading creators itself.
   Evidence: `functions/creator-outreach/lib/email.ts` lines 157 and 210 and `function-handler.ts`
   lines 51 to 69, at `2788a2f`; `node_modules/@sendgrid/mail/src/classes/mail-service.js` lines
   162 to 167.
+- Observation: one of the two functions to remove is not deployed, and the other has had no
+  caller for a month. `updateCampaignCreatorSocials` is in no project, so removing it is a
+  deletion in the repository alone. The legacy `processInstagramComments` is deployed with no
+  scheduler job, and its last request was on 2026-11-11, two days before its replacement
+  `process-instagram-comments-prod` was deployed. Milestone 3 has nothing to coordinate in the
+  window beyond deleting that one deployed function.
+  Evidence: `gcloud functions list` and `gcloud scheduler jobs list` in `crafted-dev-v1`,
+  `crafted-staging-v1` and `crafted-v1`, and the request logs of `crafted-dev-v1`, on 2026-12-09.
+- Observation: a function is deployed that this repository does not hold. `studioOutreach`,
+  second generation, last updated 2024-10-28, is in `crafted-dev-v1` and has no folder under
+  `functions/`. It had no request in the last 30 days. What it reads and writes cannot be told
+  from here; by its name it is the Studio blast that `creator-outreach` replaced.
+  Evidence: the same listing; `ls functions/` at `origin/dev` `2788a2f`.
+- Observation: every environment's functions live in the dev project. `crafted-dev-v1` hosts the
+  `-prod`, `-staging` and `-dev` functions alike and all thirteen scheduler jobs; the environment
+  is in the name and in `NODE_ENV`, which was read for the six modern functions and matches the
+  name in each. Pausing a production job therefore happens in the dev project.
+  Evidence: the same listing; `serviceConfig.environmentVariables.NODE_ENV` of each.
 
 ## Decision Log
 
@@ -489,6 +513,38 @@ that name one of the paths in `Context and Orientation`:
 At `2788a2f` the count for `creator-outreach` is 1: `lib/scanner.ts` no longer names a path, and
 `function-handler.ts` still writes the blast's result.
 
+Milestone 1, the list of 2026-12-09. Every function is hosted in the project `crafted-dev-v1`,
+region `us-central1`, all second generation. `crafted-v1` hosts one function, `loadUsers`, and no
+scheduler job; `crafted-staging-v1` has the Cloud Functions API switched off. The functions that
+touch the records that move, the job that calls each, and when each was last called:
+
+    function                             data it targets    scheduler job, schedule, state                 last call
+    process-instagram-comments-prod      prod (NODE_ENV)    process-instagram-comments-prod, daily 06:00   daily
+                                                            America/New_York, ENABLED
+    process-instagram-comments-staging   staging            process-instagram-comments-staging, same,      daily
+                                                            ENABLED
+    process-instagram-comments-dev       dev                process-instagram-comments-dev, same, ENABLED  daily
+    refreshAllCampaignAnalytics          production, by     refreshAllCamapaignAnalytics (the job's own    2026-12-09
+                                         its PRODEV module  spelling), daily 10:00 America/New_York,
+                                                            ENABLED; the brand dashboard also calls it
+    creator-outreach-prod                prod (NODE_ENV)    none; called by the server                     2026-12-08
+    creator-outreach-staging, -dev       staging, dev       none; called by the server                     not checked
+    processInstagramComments (legacy)    production         none                                           2026-11-11
+    updateCampaignCreatorSocials         -                  not deployed in any project                    -
+
+Other jobs in the same project, which do not touch these records: `refresh-instagram-rates-prod`
+and `refresh-tiktok-rates-prod` (monthly, ENABLED; their dev and staging twins are PAUSED),
+`updateInstagramDemographics` (daily 05:00) and `RefreshTikTokTokens` (daily 08:00). One job calls
+no function: `processTrafficClicks`, daily 23:59 America/New_York, posts to the production
+server's `/api/campaigns/influencer/processTrafficClicks`; it is the server plan's to pause.
+Deployed and not called in the last 30 days: `studioOutreach`, `getBalancedUsers`,
+`loadusers-prod`. "Last call" is the newest request in the hosting project's request logs within
+30 days, read as a timestamp only.
+
+For the cutover night, milestone 4's lists follow from the table. To pause in step 17 and switch
+back on in step 20: `process-instagram-comments-prod` and `refreshAllCamapaignAnalytics`, both in
+`crafted-dev-v1`, `us-central1`. For the staging rehearsal: `process-instagram-comments-staging`.
+
 Check evidence for the first part of milestone 2 (pull request 39, branch
 `feature/outreach-server-recipients`, head `e94c565`, base `dev` at `2788a2f`), 2026-12-08, Node
 22.22.0, Nx 22.7.7, on a worktree with its own `npm ci`. From the root: `npm run check:ci` exit 0
@@ -672,3 +728,13 @@ The first part of milestone 2 for `creator-outreach` is built and open as draft 
 `Artifacts and Notes` has the check evidence and the choices the build settled: which setting is
 a variable and which a secret, the deploy jobs' guard, what the Sentry event carries. Nothing
 else changed.
+
+## Revision note 11 — 2026-12-09, Gustavo
+
+Milestone 1 is done. Gustavo set up `gcloud` access, and the deployed functions and scheduler jobs
+of the three Crafted projects were listed, read-only. `Artifacts and Notes` has the table and the
+two lists milestone 4 asks for; `Surprises & Discoveries` has what the listing changed: one of
+the two functions to remove is not deployed anywhere and the other has had no caller since
+2026-11-11, a function named `studioOutreach` is deployed that this repository does not hold, and
+every environment's functions and jobs live in the dev project. `Progress` marks milestone 1 and
+the lists of milestone 4.
