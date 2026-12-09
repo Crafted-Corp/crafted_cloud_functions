@@ -102,6 +102,11 @@ recipients are and stops reading creators itself.
 
 - [x] (2026-12-09) Rechecked contract revision 10 and the recorded cutover lists. Draft PR 39 stayed open for the second half of milestone 2.
 
+- [x] (2026-12-09) Gustavo authorized modernizing `refreshAllCampaignAnalytics` and its
+  delivery workflows on the same code branch and draft PR 39.
+- [ ] Port campaign analytics to the TypeScript workspace pattern and check deploy packaging,
+  handler parity and deployment gates.
+
 ## Surprises & Discoveries
 
 - An active campaign with at least one task and zero posts used to get zero realtime totals and
@@ -420,6 +425,24 @@ environment, and `TASK_INTERNAL_SECRET`. For the two modern functions the secret
 GitHub environment and passed by the deploy workflow as `FIREBASE_SA_KEY` is. For the legacy
 function an operator sets both on the deployed function, following the README's *Inspect and
 deploy*.
+
+### Milestone 2 follow-up, modernize analytics packaging and delivery
+
+Make `functions/refreshAllCampaignAnalytics` a Node 22, strict TypeScript npm workspace with the
+same Nx, Biome, Vitest and standalone buildpack flow as `process-instagram-comments`. Keep the
+legacy function folder and HTTP entry point. Split the handler and analytics, the task API client,
+the social API calls and environment-specific Firebase initialization into typed modules under
+that folder. Carry equivalent tests into the workspace and remove the superseded JavaScript
+files and their entries in the shared legacy harness.
+
+Add a deploy action and workflows for quality checks, a compiled cold-start probe using a
+local CORS preflight, and a buildpack preview. Dev and staging deploy to separately named
+functions on their corresponding base updates. Production is an approved promotion to the
+existing `refreshAllCampaignAnalytics` name, preserving its dashboard URL and Scheduler target.
+The workflows have no Scheduler commands. Use the hosting project and region variables and
+matching Firebase key, task API settings and Bitly secret for each environment. Record the
+operator gates, timing check and rollback instructions in the README. The current server
+endpoint and dev timing gates still apply.
 
 ### Milestone 3, remove the two legacy functions
 
@@ -761,3 +784,9 @@ server agreement on what to return for a campaign that has tasks but no submitte
 Recorded the implementation and verification of the three functions on draft PR 39. Progress,
 the recovery instructions and the remaining operator gates now reflect the awaited writes and
 pre-rehearsal rollout. The authority link points directly to the server plan's contract section.
+
+## Revision note 15 — 2026-12-09, Codex
+
+Gustavo authorized modernizing campaign analytics and setting up its CI/CD. The follow-up
+milestone on draft PR 39 covers the standalone TypeScript build and the environment workflows.
+The production entry point and existing Scheduler job are kept for their current callers.
