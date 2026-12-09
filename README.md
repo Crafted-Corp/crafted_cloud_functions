@@ -215,41 +215,37 @@ recipients at `POST {SERVER_API_URL}/api/internal/outreach/recipients`, authenti
 decides who matches the blast's regions, follower range and platforms. The function sends one
 invitation per email address.
 
-The function fails closed: when `SERVER_API_URL` is empty, `TASK_INTERNAL_SECRET` is shorter than
-32 characters, or the server answers anything but a valid 200, the blast answers 500, reports to
-Sentry, sends no email and stores no invite result. It never falls back to scanning Firebase.
+The function validates its server settings before looking up recipients. A failed lookup
+answers 500 and sends no invitations. After the sends settle, it stores the result with
+`PUT /api/internal/tasks/studio-tasks/{taskId}/invites` or
+`PUT /api/internal/tasks/amplify-campaigns/{campaignId}/invites`. A result-write failure
+answers 500 after invitations have already been sent. Replaying that blast sends those
+invitations again, so inspect the completed-send counts before deciding how to recover.
 
-**Operator steps, per environment (`dev`, `staging`, `prod`):**
+**Operator steps, per environment (`dev`, `staging`, `prod`)**
 
-1. Ship the server first: its `/api/internal/outreach/recipients` endpoint, with its
-   `TASK_INTERNAL_SECRET` config var set, must be live in that environment before this function
-   deploys there.
-2. In the repository's GitHub Environment of the same name, set the **secret**
-   `TASK_INTERNAL_SECRET` to exactly the server's value (at least 32 characters; use a random hex
-   or base64url string, since the deploy writes it into a quoted YAML value), and the
-   **variable** `SERVER_API_URL` to that environment's server origin with no path (for example
-   `https://<server-host>`).
-3. Deploy the function as usual (push to `dev`, merge to `main`, or the production promotion).
+1. Ship the server's recipients endpoint and both invites endpoints first, with the
+   matching `TASK_INTERNAL_SECRET` config var set. Verify all three routes in dev
+   before deploying the corresponding function adapter.
+2. Set the GitHub Environment secret `TASK_INTERNAL_SECRET` to that server's value,
+   with at least 32 characters, and its variable `SERVER_API_URL` to that server's origin.
+   The workflow validates the settings and serializes the runtime env file as JSON,
+   which is accepted by the YAML env-file reader and preserves quotes and backslashes.
+3. Deploy through the existing dev, staging or production workflow after its prerequisites
+   are satisfied. Every request is limited to 30 seconds and rejects redirects.
 
-**A mismatch** (wrong secret, wrong URL, or the server endpoint not yet live) shows as every blast
-answering 500 with a Sentry event from the recipients request, and no `invites` result stored for
-the task or campaign. No email is sent, so a retried blast after the fix does not double-send.
+A wrong secret, wrong URL or absent recipients route fails before sending. An absent
+invites route or a later storage failure can occur after sending. The Sentry event and
+HTTP failure must be interpreted against that stage of the request.
 
-**Rollback** is rolling this function back to its previous revision, which scans Firebase itself
-and ignores the two settings:
+Before the migration cutover, an operator can restore the last pre-adapter function
+revision and its direct Firebase reads and writes. Record the serving revision before
+deploying and restore it through Cloud Run traffic when necessary, then revert the code
+on the deployment branch so the next deploy preserves the recovery.
 
-```bash
-gcloud run services update-traffic creator-outreach-<env> \
-  --region=us-central1 --project="$GCP_PROJECT" --to-revisions=<previous-revision>=100
-```
-
-That command holds only until the next deploy: a push to `dev` or a merge to `main` builds the
-current source again and routes traffic back to it. So revert this change on the branch as well,
-before anything else is merged there.
-
-Rolling the server back instead leaves this function with no recipients endpoint, so roll the
-function back first. The server's endpoint and its secret can stay deployed while the function is
-rolled back.
+After the cutover, the server owns rollback. The previous server release keeps the same
+internal endpoints and serves them from Firebase, so the adapter functions stay deployed.
+Keep their server settings available throughout the server's rollback period.
 
 ## TypeScript build-at-deploy mechanism
 
@@ -535,6 +531,26 @@ gcloud functions deploy "$SOCIAL_FUNCTION" \
   --source="$SOCIAL_SOURCE" --entry-point="$SOCIAL_ENTRY_POINT" \
   --trigger-http --env-vars-file=/private/path/social-runtime-env.yaml
 ```
+
+For `refreshAllCampaignAnalytics`, the private runtime env file must also contain
+`SERVER_API_URL` for the intended server environment and `TASK_INTERNAL_SECRET` matching
+that server's value with at least 32 characters. Retain `PRODEV`, Bitly and any other
+existing settings. Confirm the inspected runtime supports built-in `fetch`,
+`URL.canParse` and `AbortSignal.timeout` before deploying this adapter. The modern
+functions target nodejs22. Before the operator deploys, validate those two settings privately
+and stop if either is missing or the secret is short. The function reads submitted
+posts and earlier performance from the server and sends one awaited request for each
+performance entry, historical point and realtime total. Its social tokens still come
+from `users/{uid}/creator_socials`.
+
+The operator checks the time limit on dev before promotion. Use the metadata command
+above to record `serviceConfig.timeoutSeconds`, verify that the selected server and
+Firebase credentials both target dev, and run an authorized campaign and nightly-sized
+sample on dev. Compare the observed duration and request count with the configured
+limit, retaining time for the 30-second server request timeout. The newly awaited writes
+increase run time. The dashboard's GET with `campaign_id` and its CORS response use the
+same public entry point. Under the post-list contract a known campaign with zero submitted
+posts succeeds without a write because the response supplies no campaign metadata.
 
 Prepare the complete env file for that function and environment, retaining its
 existing required variables; `--env-vars-file` replaces the runtime env set.
@@ -875,3 +891,18 @@ Before production cutover, deploy the new private production function without cr
     gcloud scheduler jobs create http process-instagram-comments-prod --project="$PROJECT" --location="$REGION" --schedule='0 6 * * *' --time-zone=America/New_York --uri="$URI" --http-method=POST --oidc-service-account-email="$INVOKER_SA" --oidc-token-audience="$URI" --attempt-deadline=1800s --max-retry-attempts=0
 
 Do not create the replacement until the legacy execution has stopped; inspect Cloud Run request logs and execution completion. If a replacement scheduler already exists, update it instead, inspect its state and resume only as an explicit cutover action. Roll back by pausing and draining the new scheduler before resuming `processInstagramComments`; never run both production schedules together. Restore the prior serving revision with `gcloud run services update-traffic <function-name> --project="$PROJECT" --region="$REGION" --to-revisions="<previous-revision>=100"` when needed. Keep legacy source/deployment available until the production migration is accepted.
+
+### Task server settings for Instagram comments
+
+The `dev`, `staging` and `prod` GitHub Environments each supply the variable
+`SERVER_API_URL` and secret `TASK_INTERNAL_SECRET`, alongside `FIREBASE_SA_KEY`.
+Use the matching server's secret with at least 32 characters. The deployment action
+checks both settings before deployment and passes them into the runtime env file.
+Deploy the server's internal task endpoints first and verify an unauthenticated dev
+request returns 401. Functions use the server for task and campaign records and receive
+no database key. Local unit tests stand in for that server while its endpoints are pending.
+
+The comments function reads paged submitted posts and replaces each post's complete
+comment array through the server. The outreach function stores the blast result through
+one product-specific invites endpoint. The server owns all Firebase copies during the
+rollback period. A failed result write reports an error after sends have settled.

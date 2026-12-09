@@ -166,14 +166,22 @@ jobs:
         run: |
           : "${SERVER_API_URL:?Set the SERVER_API_URL variable in the dev GitHub Environment}"
           : "${TASK_INTERNAL_SECRET:?Set the TASK_INTERNAL_SECRET secret in the dev GitHub Environment}"
-          cat > env.yaml <<EOF
-          NODE_ENV: "dev"
-          SENDGRID_API_KEY: "${SENDGRID_API_KEY}"
-          SENTRY_DSN: "${SENTRY_DSN}"
-          SERVER_API_URL: "${SERVER_API_URL}"
-          TASK_INTERNAL_SECRET: "${TASK_INTERNAL_SECRET}"
-          LOG_EXECUTION_ID: "true"
-          EOF
+          if [ "${#TASK_INTERNAL_SECRET}" -lt 32 ]; then
+            echo "TASK_INTERNAL_SECRET must have at least 32 characters" >&2
+            exit 1
+          fi
+          python3 - <<'PYENV'
+          import json, os
+          with open("env.yaml", "w") as destination:
+              json.dump({
+                  "NODE_ENV": "dev",
+                  "SENDGRID_API_KEY": os.environ["SENDGRID_API_KEY"],
+                  "SENTRY_DSN": os.environ["SENTRY_DSN"],
+                  "SERVER_API_URL": os.environ["SERVER_API_URL"],
+                  "TASK_INTERNAL_SECRET": os.environ["TASK_INTERNAL_SECRET"],
+                  "LOG_EXECUTION_ID": "true",
+              }, destination)
+          PYENV
 
       - name: Deploy creator-outreach-dev
         run: |
@@ -229,14 +237,22 @@ jobs:
         run: |
           : "${SERVER_API_URL:?Set the SERVER_API_URL variable in the staging GitHub Environment}"
           : "${TASK_INTERNAL_SECRET:?Set the TASK_INTERNAL_SECRET secret in the staging GitHub Environment}"
-          cat > env.yaml <<EOF
-          NODE_ENV: "staging"
-          SENDGRID_API_KEY: "${SENDGRID_API_KEY}"
-          SENTRY_DSN: "${SENTRY_DSN}"
-          SERVER_API_URL: "${SERVER_API_URL}"
-          TASK_INTERNAL_SECRET: "${TASK_INTERNAL_SECRET}"
-          LOG_EXECUTION_ID: "true"
-          EOF
+          if [ "${#TASK_INTERNAL_SECRET}" -lt 32 ]; then
+            echo "TASK_INTERNAL_SECRET must have at least 32 characters" >&2
+            exit 1
+          fi
+          python3 - <<'PYENV'
+          import json, os
+          with open("env.yaml", "w") as destination:
+              json.dump({
+                  "NODE_ENV": "staging",
+                  "SENDGRID_API_KEY": os.environ["SENDGRID_API_KEY"],
+                  "SENTRY_DSN": os.environ["SENTRY_DSN"],
+                  "SERVER_API_URL": os.environ["SERVER_API_URL"],
+                  "TASK_INTERNAL_SECRET": os.environ["TASK_INTERNAL_SECRET"],
+                  "LOG_EXECUTION_ID": "true",
+              }, destination)
+          PYENV
 
       - name: Deploy creator-outreach-staging
         run: |

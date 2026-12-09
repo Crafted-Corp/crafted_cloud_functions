@@ -66,6 +66,8 @@ async function processCampaignAnalytics({ campaign_id, campaign, curDate, instag
             token: accessToken,
             short_link: post.short_link,
             creator_id: post.creator_id,
+            last_performance: post.last_performance,
+            performance: post.performance,
           };
           tiktok_posts.push(new_entry);
         }
@@ -88,21 +90,18 @@ async function processCampaignAnalytics({ campaign_id, campaign, curDate, instag
             api_path: instagramInfo.api_path,
             short_link: post.short_link,
             creator_id: post.creator_id,
+            last_performance: post.last_performance,
+            performance: post.performance,
           };
           instagram_posts.push(new_entry);
         } else if (!post.media_id) {
-          const performanceRef = firebase
-            .database()
-            .ref(
-              `influencer_campaigns/${campaign_id}/tasks/${task_id}/posts/${postId}/performance`,
-            );
-          const performanceSnapshot = await performanceRef.once("value");
-          const performanceValue = performanceSnapshot.val();
-          if (performanceValue !== null) {
+          const performanceValue = post.performance;
+          if (performanceValue != null) {
             const new_entry = {
               task_id: task_id,
               post_id: postId,
               creator_id: post.creator_id,
+              last_performance: post.last_performance,
               performance: performanceValue,
             };
             instagram_posts.push(new_entry);
@@ -147,7 +146,7 @@ async function processCampaignAnalytics({ campaign_id, campaign, curDate, instag
           totalClicksForLink || performance_data.clicks || 0;
 
         // Update your database with performance data
-        updateDatabaseWithPerformanceData(
+        await updateDatabaseWithPerformanceData(
           performance_data,
           post,
           campaign_id,
@@ -162,6 +161,7 @@ async function processCampaignAnalytics({ campaign_id, campaign, curDate, instag
         // totalClicks handled above
         totalPosts += 1;
       } catch (error) {
+        if (error.taskRequest) throw error;
         // Handle errors
         console.error(
           `[ERROR] Failed to fetch TikTok data for post ID: ${post.post_id} in campaign ${campaign_id}:`,
@@ -194,7 +194,7 @@ async function processCampaignAnalytics({ campaign_id, campaign, curDate, instag
         );
 
         if (performance_data && Object.keys(performance_data).length > 0) {
-          updateDatabaseWithPerformanceData(
+          await updateDatabaseWithPerformanceData(
             performance_data,
             post,
             campaign_id,
@@ -212,7 +212,7 @@ async function processCampaignAnalytics({ campaign_id, campaign, curDate, instag
           continue;
         }
       } catch (error) {
-        // No need to fetch from Firebase here, handled in fetchInstagramData
+        if (error.taskRequest) throw error;
         console.error(
           `[ERROR] Failed to fetch Instagram data for post ID: ${post.post_id} in campaign ${campaign_id}: `,
           error,
@@ -260,13 +260,6 @@ const isPerformanceValid = (metrics) => {
   );
 };
 
-/**
- * Fetches TikTok analytics data for a post, or falls back to Firebase if needed.
- * @param {object} post - The post object containing video_id, token, etc.
- * @param {string} campaign_id - The campaign ID.
- * @param {string} task_id - The task ID.
- * @returns {object|null} Analytics data or null if not found.
- */
 async function fetchTikTokData(post, campaign_id, task_id) {
   const headers = {
     Authorization: `Bearer ${post.token}`,
@@ -311,28 +304,7 @@ async function fetchTikTokData(post, campaign_id, task_id) {
     );
 
     try {
-      // Fetch the latest valid performance object from Firebase (same as Instagram)
-      console.log(
-        `[INFO] Fetching post data from Firebase for post ID: ${post.post_id}`,
-      );
-
-      const performanceRef = firebase
-        .database()
-        .ref(
-          `influencer_campaigns/${campaign_id}/tasks/${task_id}/posts/${post.post_id}/performance`,
-        );
-      const snapshot = await performanceRef
-        .orderByChild("date")
-        .limitToLast(1)
-        .once("value");
-
-      let lastPerformance;
-      snapshot.forEach((childSnapshot) => {
-        const key = childSnapshot.key;
-        if (key.startsWith("-")) {
-          lastPerformance = childSnapshot.val();
-        }
-      });
+      const lastPerformance = post.last_performance ? { ...post.last_performance } : null;
 
       if (lastPerformance) {
         if (!isPerformanceValid(lastPerformance)) {
@@ -345,10 +317,10 @@ async function fetchTikTokData(post, campaign_id, task_id) {
       }
 
       return null;
-    } catch (fbError) {
+    } catch (performanceError) {
       console.error(
-        "[ERROR] Failed to fetch TikTok performance from Firebase: ",
-        fbError.message,
+        "[ERROR] Failed to fetch TikTok supplied performance: ",
+        performanceError.message,
       );
     }
   }
@@ -387,13 +359,6 @@ async function fetchBitlyData(post) {
   }
 }
 
-/**
- * Fetch Instagram insights for a post, or fallback to Firebase if needed.
- * @param {object} post - The post object containing media_id, token, etc.
- * @param {number} totalClicksForLink - The total clicks for the Bitly link.
- * @param {string} campaign_id - Campaign ID.
- * @returns {object} performance_data or empty object if failed.
- */
 async function fetchInstagramData(post, totalClicksForLink, campaign_id) {
   try {
     if (!post.media_id) {
@@ -438,28 +403,7 @@ async function fetchInstagramData(post, totalClicksForLink, campaign_id) {
     );
 
     try {
-      // Fetch the latest valid performance object from Firebase (same as TikTok)
-      console.log(
-        `[INFO] Fetching post data from Firebase for post ID: ${post.post_id}`,
-      );
-
-      const performanceRef = firebase
-        .database()
-        .ref(
-          `influencer_campaigns/${campaign_id}/tasks/${post.task_id}/posts/${post.post_id}/performance`,
-        );
-      const snapshot = await performanceRef
-        .orderByChild("updated")
-        .limitToLast(1)
-        .once("value");
-
-      let lastPerformance;
-      snapshot.forEach((childSnapshot) => {
-        const key = childSnapshot.key;
-        if (key.startsWith("-")) {
-          lastPerformance = childSnapshot.val();
-        }
-      });
+      const lastPerformance = post.last_performance ? { ...post.last_performance } : null;
 
       if (lastPerformance) {
         if (!isPerformanceValid(lastPerformance)) {
@@ -472,10 +416,10 @@ async function fetchInstagramData(post, totalClicksForLink, campaign_id) {
       }
 
       return null;
-    } catch (fbError) {
+    } catch (performanceError) {
       console.error(
-        "[ERROR] Failed to fetch Instagram performance from Firebase: ",
-        fbError.message,
+        "[ERROR] Failed to fetch Instagram supplied performance: ",
+        performanceError.message,
       );
     }
     console.error(
@@ -486,100 +430,46 @@ async function fetchInstagramData(post, totalClicksForLink, campaign_id) {
   }
 }
 
-/**
- * Updates the database with performance data for a post in multiple locations.
- * @param {object} performance_data - The analytics/performance data.
- * @param {object} post - The post object.
- * @param {string} campaign_id - The campaign ID.
- * @param {string} brand_id - The brand ID.
- */
-function updateDatabaseWithPerformanceData(
-  performance_data,
-  post,
-  campaign_id,
-  brand_id,
-) {
-  const performanceRef = firebase
-    .database()
-    .ref(
-      `influencer_campaigns/${campaign_id}/tasks/${post.task_id}/posts/${post.post_id}/performance`,
-    );
-  const newPerformanceRef = performanceRef.push();
-  newPerformanceRef.set(performance_data);
-
-  const influencerTasksRef = firebase
-    .database()
-    .ref(`influencer_tasks/${post.task_id}/posts/${post.post_id}/performance`);
-  const newInfluencerTasksRef = influencerTasksRef.push();
-  newInfluencerTasksRef.set(performance_data);
-
-  // A deleted creator's posts lose creator_id; writing anyway would create users/undefined.
-  if (post.creator_id) {
-    const userInfluencerTasksRef = firebase
-      .database()
-      .ref(
-        `users/${post.creator_id}/influencer_tasks/${post.task_id}/posts/${post.post_id}/performance`,
-      );
-    const newUserInfluencerTasksRef = userInfluencerTasksRef.push();
-    newUserInfluencerTasksRef.set(performance_data);
-  } else {
-    console.warn(
-      `[WARN] Post ${post.post_id} in campaign ${campaign_id} has no creator_id. Skipping creator performance copy.`,
-    );
+async function taskRequest(path, method = "GET", body) {
+  const base = process.env.SERVER_API_URL?.trim();
+  const secret = process.env.TASK_INTERNAL_SECRET;
+  if (!base || !secret || secret.length < 32) throw new Error("Task server configuration is missing");
+  const url = `${base.replace(/\/+$/, "")}/api/internal/tasks/${path}`;
+  if (!URL.canParse(url)) throw new Error("Task server configuration is invalid");
+  let response;
+  try {
+    response = await fetch(url, {
+      method,
+      headers: { "content-type": "application/json", "x-task-internal-secret": secret },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      redirect: "error",
+      signal: AbortSignal.timeout(30000),
+    });
+  } catch {
+    throw Object.assign(new Error("Task server request failed"), { taskRequest: true });
   }
-
-  const brandInfluencerCampaignsRef = firebase
-    .database()
-    .ref(
-      `brands/${brand_id}/influencer_campaigns/${campaign_id}/tasks/${post.task_id}/posts/${post.post_id}/performance`,
-    );
-  const newBrandInfluencerCampaignsRef = brandInfluencerCampaignsRef.push();
-  newBrandInfluencerCampaignsRef.set(performance_data);
+  if (!response.ok) {
+    const error = new Error(`Task server request failed (HTTP ${response.status})`);
+    error.status = response.status;
+    error.taskRequest = true;
+    throw error;
+  }
+  return response;
 }
 
-/**
- * Saves a historical analytics point for a campaign in the brand and campaign nodes.
- * @param {object} metrics - The metrics object.
- * @param {string} brand_id - The brand ID.
- * @param {string} campaign_id - The campaign ID.
- */
+async function updateDatabaseWithPerformanceData(performance_data, post, campaign_id) {
+  await taskRequest(
+    `amplify-campaigns/${encodeURIComponent(campaign_id)}/tasks/${encodeURIComponent(post.task_id)}/posts/${encodeURIComponent(post.post_id)}/performance`,
+    "POST", performance_data,
+  );
+}
+
 async function saveHistoricalPoint(metrics, brand_id, campaign_id) {
-  const brandAnalyticsRef = firebase
-    .database()
-    .ref(
-      `brands/${brand_id}/influencer_campaigns/${campaign_id}/historical_analytics`,
-    );
-  const newBrandAnalyticsRef = brandAnalyticsRef.push();
-  await newBrandAnalyticsRef.set(metrics);
-
-  const influencerCampaignsAnalyticsRef = firebase
-    .database()
-    .ref(`influencer_campaigns/${campaign_id}/historical_analytics`);
-  const newInfluencerCampaignsAnalyticsRef =
-    influencerCampaignsAnalyticsRef.push();
-  await newInfluencerCampaignsAnalyticsRef.set(metrics);
+  await taskRequest(`amplify-campaigns/${encodeURIComponent(campaign_id)}/historical-analytics`, "POST", metrics);
 }
 
-/**
- * Updates realtime analytics for a campaign in the brand and campaign nodes.
- * @param {object} metrics - The metrics object.
- * @param {string} brand_id - The brand ID.
- * @param {string} campaign_id - The campaign ID.
- */
-async function saveRealtimeAnalytics(metrics, campaign_id, brand_id) {
-  const brandAnalyticsRef = firebase
-    .database()
-    .ref(
-      `brands/${brand_id}/influencer_campaigns/${campaign_id}/realtime_analytics`,
-    );
-  await brandAnalyticsRef.update(metrics);
-
-  const influencerCampaignsAnalyticsRef = firebase
-    .database()
-    .ref(`influencer_campaigns/${campaign_id}/realtime_analytics`);
-  await influencerCampaignsAnalyticsRef.update(metrics);
+async function saveRealtimeAnalytics(metrics, campaign_id) {
+  await taskRequest(`amplify-campaigns/${encodeURIComponent(campaign_id)}/realtime-analytics`, "PATCH", metrics);
 }
 
-module.exports = {
-  processCampaignAnalytics,
-};
+module.exports = { processCampaignAnalytics, taskRequest };

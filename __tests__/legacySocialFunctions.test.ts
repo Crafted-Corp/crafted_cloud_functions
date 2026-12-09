@@ -52,6 +52,8 @@ interface Fixture {
     writes: WriteValue[];
     sets: { path: string; value: Json }[];
     pages: number[];
+    serverRequests: { url: string; method: string; body?: Json }[];
+    serverFetch?: (url: string, init?: RequestInit) => Promise<ResponseValue>;
     fetch(url: string): Promise<ResponseValue>;
     invoke(
         folder: string,
@@ -85,6 +87,7 @@ function fixture(users: RecordValue, fetchResponse: (url: string) => Promise<Res
         writes,
         sets: [],
         pages,
+        serverRequests: [],
         fetch: fetchResponse,
         async invoke(
             folder,
@@ -146,6 +149,35 @@ function fixture(users: RecordValue, fetchResponse: (url: string) => Promise<Res
                     writes.push({ path, value: structuredClone(value) });
                 },
             });
+            const serverFetch = async (input: string, init?: RequestInit): Promise<ResponseValue> => {
+                const url = String(input);
+                if (!url.startsWith("https://server.example.test/")) {
+                    fixtureValue.requests.push(url);
+                    return fixtureValue.fetch(url);
+                }
+                const requestValue = { url, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) as Json : undefined };
+                fixtureValue.serverRequests.push(requestValue);
+                if (fixtureValue.serverFetch) return fixtureValue.serverFetch(url, init);
+                if (!url.includes("amplify-posts?")) {
+                    await new Promise<void>((done) => setTimeout(done, 2));
+                    return response({});
+                }
+                const campaignId = new URL(url).searchParams.get("campaign_id");
+                if (campaignId && !fixtureValue.campaigns[campaignId]) return { ...response({}, false), status: 404 };
+                const rows: Json[] = [];
+                for (const [campaign_id, raw] of Object.entries(fixtureValue.campaigns)) {
+                    if (campaignId && campaign_id !== campaignId) continue;
+                    const campaign = recordValue(raw);
+                    const tasks = recordValue(campaign.tasks ?? {});
+                    for (const [task_id, rawTask] of Object.entries(tasks)) {
+                        for (const [post_id, rawPost] of Object.entries(recordValue(recordValue(rawTask).posts ?? {}))) {
+                            const post = recordValue(rawPost);
+                            rows.push({ campaign_id, task_id, post_id, brand_id: campaign.brand_id ?? "brand", campaign_status: campaign.status ?? "active", ...post, last_performance: post.last_performance ?? null });
+                        }
+                    }
+                }
+                return response({ rows, next_cursor: null });
+            };
             const file = resolve(
                 "functions",
                 folder,
@@ -185,8 +217,11 @@ function fixture(users: RecordValue, fetchResponse: (url: string) => Promise<Res
                     runInNewContext(readFileSync(resolve(dirname(file), `${name}.js`), "utf8"), {
                         module: helper,
                         Date,
+                        URL,
+                        AbortSignal,
+                        fetch: serverFetch,
                         require: localRequire,
-                        process: { env: { PRODEV: "test-firebase", ...env } },
+                        process: { env: { PRODEV: "test-firebase", SERVER_API_URL: "https://server.example.test", TASK_INTERNAL_SECRET: "s".repeat(32), ...env } },
                         console: { log: (): void => {}, warn: (): void => {}, error: (): void => {} },
                     });
                     return helper.exports;
@@ -197,14 +232,13 @@ function fixture(users: RecordValue, fetchResponse: (url: string) => Promise<Res
             runInNewContext(readFileSync(file, "utf8"), {
                 require: localRequire,
                 module: moduleValue,
-                process: { env: { PRODEV: "test-firebase", ...env } },
-                fetch: async (url: string): Promise<ResponseValue> => {
-                    fixtureValue.requests.push(url);
-                    return fixtureValue.fetch(url);
-                },
+                process: { env: { PRODEV: "test-firebase", SERVER_API_URL: "https://server.example.test", TASK_INTERNAL_SECRET: "s".repeat(32), ...env } },
+                fetch: serverFetch,
                 console: { log: (): void => {}, warn: (): void => {}, error: (): void => {} },
                 Date,
                 URLSearchParams,
+                URL,
+                AbortSignal,
             });
             return new Promise<{ status: number; body: RecordValue }>((done, reject) => {
                 let status = 200;
@@ -525,4 +559,70 @@ void test("Instagram refresh 190 errors preserve tokens, transient errors do not
     );
     await fx.invoke("refreshTokens", "refreshTiktokAccessTokens", "creator");
     assert.equal(fx.writes.length, 0);
+});
+
+void test("Analytics server paging retains scope, empty campaigns and dashboard messages", async (): Promise<void> => {
+    const fx = fixture({}, async (): Promise<ResponseValue> => response({}));
+    fx.campaigns = { empty: { brand_id: "brand", status: "active", tasks: {} } };
+    const empty = await fx.invoke("refreshAllCampaignAnalytics", "refreshAllCampaignAnalytics", "empty");
+    assert.equal(empty.status, 200);
+    assert.equal(empty.body.message, "Successfully updated analytics for campaign empty");
+    assert.equal(fx.serverRequests.length, 1);
+    assert.equal(fx.reads.length, 0);
+    fx.serverRequests.length = 0;
+    let calls = 0;
+    fx.serverFetch = async (url): Promise<ResponseValue> => {
+        calls++;
+        assert.equal(new URL(url).searchParams.get("campaign_id"), "empty");
+        return response({ rows: [], next_cursor: calls === 1 ? "cursor" : null });
+    };
+    assert.equal((await fx.invoke("refreshAllCampaignAnalytics", "refreshAllCampaignAnalytics", "empty")).status, 200);
+    assert.equal(new URL(fx.serverRequests[1].url).searchParams.get("cursor"), "cursor");
+    fx.serverFetch = async (): Promise<ResponseValue> => response({ rows: [], next_cursor: "same" });
+    assert.equal((await fx.invoke("refreshAllCampaignAnalytics", "refreshAllCampaignAnalytics")).status, 500);
+    assert.equal(fx.sets.length, 0);
+    assert.equal(fx.writes.length, 0);
+});
+
+void test("Analytics awaits one performance request and both totals requests with no record Firebase access", async (): Promise<void> => {
+    const fx = fixture({ creator: socialUser("instagram", { access_token: "synthetic" }) },
+        async (): Promise<ResponseValue> => response({ data: [1, 2, 3, 4].map((value): Json => ({ values: [{ value }] })) }));
+    fx.campaigns = { campaign: campaignWithPost("creator", "media") };
+    await fx.invoke("refreshAllCampaignAnalytics", "refreshAllCampaignAnalytics", "campaign");
+    assert.deepEqual(fx.serverRequests.map((request) => request.method), ["GET", "POST", "POST", "PATCH"]);
+    assert.ok(fx.serverRequests[1].url.endsWith("/tasks/task/posts/post/performance"));
+    assert.ok(fx.serverRequests[2].url.endsWith("/historical-analytics"));
+    assert.ok(fx.serverRequests[3].url.endsWith("/realtime-analytics"));
+    assert.deepEqual(fx.reads, ["users/creator/creator_socials/instagram"]);
+    assert.equal(fx.writes.length, 0);
+    assert.equal(fx.sets.length, 0);
+    fx.serverFetch = async (): Promise<ResponseValue> => { throw new Error("Synthetic server unavailable"); };
+    fx.serverRequests.length = 0;
+    assert.equal((await fx.invoke("refreshAllCampaignAnalytics", "refreshAllCampaignAnalytics", "campaign")).status, 500);
+    assert.equal(fx.serverRequests.length, 1);
+    assert.equal(fx.writes.length, 0);
+});
+
+void test("Analytics waits for performance storage and stops before totals when it is refused", async (): Promise<void> => {
+    const fx = fixture({ creator: socialUser("instagram", { access_token: "synthetic" }) },
+        async (): Promise<ResponseValue> => response({ data: [1, 2, 3, 4].map((value): Json => ({ values: [{ value }] })) }));
+    fx.campaigns = { campaign: campaignWithPost("creator", "media") };
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolveGate) => { release = resolveGate; });
+    fx.serverFetch = async (_url, init): Promise<ResponseValue> => {
+        if (init?.method === "POST") {
+            await gate;
+            return { ...response({}, false), status: 500 };
+        }
+        return response({ rows: [{ campaign_id: "campaign", brand_id: "brand", campaign_status: "active", task_id: "task", post_id: "post", creator_id: "creator", platform: "instagram", media_id: "media", last_performance: null }], next_cursor: null });
+    };
+    const pending = fx.invoke("refreshAllCampaignAnalytics", "refreshAllCampaignAnalytics", "campaign");
+    await new Promise<void>((resolveTurn) => setTimeout(resolveTurn, 10));
+    assert.deepEqual(fx.serverRequests.map((request) => request.method), ["GET", "POST"]);
+    assert.ok(release);
+    release();
+    assert.equal((await pending).status, 500);
+    assert.deepEqual(fx.serverRequests.map((request) => request.method), ["GET", "POST"]);
+    assert.equal(fx.writes.length, 0);
+    assert.equal(fx.sets.length, 0);
 });

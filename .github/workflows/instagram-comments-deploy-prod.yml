@@ -45,4 +45,6 @@ jobs:
           region: ${{ vars.GCP_REGION || 'us-central1' }}
           invoker-sa: ${{ vars.RATE_REFRESH_INVOKER_SA }}
           firebase-sa-key: ${{ secrets.FIREBASE_SA_KEY }}
+          server-api-url: ${{ vars.SERVER_API_URL }}
+          task-internal-secret: ${{ secrets.TASK_INTERNAL_SECRET }}
           sentry-dsn: ${{ secrets.SENTRY_DSN }}

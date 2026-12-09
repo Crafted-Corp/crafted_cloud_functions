@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { BlastResults } from "./email";
 import type { OutreachRequest } from "./schemas";
 
 const RECIPIENTS_PATH = "/api/internal/outreach/recipients";
@@ -79,6 +80,7 @@ const fetchPage = async (
             method: "POST",
             headers: { "content-type": "application/json", "x-task-internal-secret": config.secret },
             body: JSON.stringify(cursor === null ? criteria : { ...criteria, cursor }),
+            redirect: "error",
             signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         });
     } catch {
@@ -132,4 +134,26 @@ export const listBlastRecipients = async (request: OutreachRequest): Promise<Bla
         `creator-outreach: received ${recipients.length} recipients over ${pages} pages (${duplicates} duplicate addresses dropped)`,
     );
     return recipients;
+};
+
+export const storeBlastResult = async (request: OutreachRequest, result: BlastResults): Promise<void> => {
+    const config = readServerConfig();
+    const target =
+        request.product === "studio"
+            ? `studio-tasks/${encodeURIComponent(request.task.uid)}`
+            : `amplify-campaigns/${encodeURIComponent(request.campaign_id)}`;
+    const url = config.url.replace(RECIPIENTS_PATH, `/api/internal/tasks/${target}/invites`);
+    let response: Response;
+    try {
+        response = await fetch(url, {
+            method: "PUT",
+            headers: { "content-type": "application/json", "x-task-internal-secret": config.secret },
+            body: JSON.stringify(result),
+            redirect: "error",
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        });
+    } catch {
+        throw new RecipientRequestError("transport");
+    }
+    if (!response.ok) throw new RecipientRequestError("status", response.status);
 };

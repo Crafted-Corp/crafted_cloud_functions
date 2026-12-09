@@ -1,5 +1,5 @@
 import type { OutreachRequest } from "../lib/schemas";
-import { type BlastRecipient, listBlastRecipients, RecipientRequestError } from "../lib/taskClient";
+import { type BlastRecipient, listBlastRecipients, RecipientRequestError, storeBlastResult } from "../lib/taskClient";
 
 const SECRET = "s".repeat(32);
 const SERVER = "https://server.example.test";
@@ -222,5 +222,28 @@ describe("listBlastRecipients", () => {
             url: "https://later.example.test/api/internal/outreach/recipients",
             secret: "t".repeat(40),
         });
+    });
+});
+
+describe("storeBlastResult", () => {
+    it.each([
+        [studioRequest, "studio-tasks/task-1"],
+        [amplifyRequest, "amplify-campaigns/camp-1"],
+    ] as const)("sends the stored result to its product endpoint", async (request, target) => {
+        const result = { messages: "message-id", sent: 1, failed: 0 };
+        fetchMock.mockResolvedValue(jsonResponse({}));
+        await storeBlastResult(request, result);
+        expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+            `${SERVER}/api/internal/tasks/${target}/invites`,
+            expect.objectContaining({ method: "PUT", body: JSON.stringify(result) }),
+        );
+        expect(sentRequests()[0].secret).toBe(SECRET);
+    });
+    it.each([401, 404, 500])("fails when storing returns HTTP%s", async (status) => {
+        fetchMock.mockResolvedValue(jsonResponse({}, status));
+        await expect(storeBlastResult(studioRequest, { messages: "", sent: 0, failed: 0 })).rejects.toMatchObject({
+            status,
+        });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 });

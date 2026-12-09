@@ -12,13 +12,17 @@ const h = vi.hoisted(() => {
         database,
         captureException: vi.fn(),
         listBlastRecipients: vi.fn(),
+        storeBlastResult: vi.fn(),
         sendOutreachEmails: vi.fn(),
     };
 });
 
 vi.mock("../lib/firebase", () => ({ default: { database: h.database } }));
 vi.mock("../lib/sentry", () => ({ default: { captureException: h.captureException } }));
-vi.mock("../lib/taskClient", () => ({ listBlastRecipients: h.listBlastRecipients }));
+vi.mock("../lib/taskClient", () => ({
+    listBlastRecipients: h.listBlastRecipients,
+    storeBlastResult: h.storeBlastResult,
+}));
 vi.mock("../lib/email", () => ({ sendOutreachEmails: h.sendOutreachEmails }));
 
 import { creatorOutreach } from "../function-handler";
@@ -112,27 +116,22 @@ describe("creatorOutreach", () => {
         });
     });
 
-    it("writes the studio invites to tasks/<uid>/invites", async () => {
+    it.each([studioBody, amplifyBody])("stores the blast result through the server", async (body) => {
         h.listBlastRecipients.mockResolvedValue(matched);
         h.sendOutreachEmails.mockResolvedValue(blastResults);
-
-        await invoke(studioBody);
-
-        expect(h.ref).toHaveBeenCalledWith("tasks/task-1/invites");
-        expect(h.refSet).toHaveBeenCalledWith(blastResults);
+        await invoke(body);
+        expect(h.storeBlastResult).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(body), blastResults);
+        expect(h.database).not.toHaveBeenCalled();
     });
 
-    it("writes the amplify invites to BOTH the brand-scoped and top-level campaign paths", async () => {
+    it("returns an error after a result write is refused", async () => {
         h.listBlastRecipients.mockResolvedValue(matched);
         h.sendOutreachEmails.mockResolvedValue(blastResults);
-
-        await invoke(amplifyBody);
-
-        expect(h.ref).toHaveBeenCalledWith();
-        expect(h.refUpdate).toHaveBeenCalledWith({
-            "brands/brand-1/influencer_campaigns/camp-1/invites": blastResults,
-            "influencer_campaigns/camp-1/invites": blastResults,
-        });
+        h.storeBlastResult.mockRejectedValueOnce(new Error("Task result refused"));
+        const res = await invoke(studioBody);
+        expect(res.status).toHaveBeenCalledWith(500);
+        expect(h.sendOutreachEmails).toHaveBeenCalledTimes(1);
+        expect(h.database).not.toHaveBeenCalled();
     });
 
     it.each([

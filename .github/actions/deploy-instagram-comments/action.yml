@@ -23,6 +23,12 @@ inputs:
   firebase-sa-key:
     description: Firebase Admin key JSON for the selected environment's data project (environment secret).
     required: true
+  server-api-url:
+    description: Server origin for the selected environment.
+    required: true
+  task-internal-secret:
+    description: Shared internal task secret for the selected environment.
+    required: true
   sentry-dsn:
     description: Sentry DSN written into the runtime env file.
     required: true
@@ -59,20 +65,30 @@ runs:
         ENVIRONMENT: ${{ inputs.environment }}
         FIREBASE_SA_KEY: ${{ inputs.firebase-sa-key }}
         SENTRY_DSN: ${{ inputs.sentry-dsn }}
+        SERVER_API_URL: ${{ inputs.server-api-url }}
+        TASK_INTERNAL_SECRET: ${{ inputs.task-internal-secret }}
       run: |
         python3 - <<'PYKEY'
         import json, os
+        if not os.environ.get("SERVER_API_URL", "").strip() or len(os.environ.get("TASK_INTERNAL_SECRET", "")) < 32:
+            raise SystemExit("Set SERVER_API_URL and TASK_INTERNAL_SECRET (at least 32 characters)")
         expected = {"dev": "crafted-dev-v1", "staging": "crafted-staging-v1", "prod": "crafted-v1"}[os.environ["ENVIRONMENT"]]
         if json.loads(os.environ["FIREBASE_SA_KEY"]).get("project_id") != expected:
             raise SystemExit("Firebase key does not match selected environment")
         PYKEY
         mkdir -p "functions/${FUNCTION}/config"
         printf '%s' "$FIREBASE_SA_KEY" > "functions/${FUNCTION}/config/${KEY_FILE}"
-        cat > env.yaml <<EOF
-        NODE_ENV: "${ENVIRONMENT}"
-        SENTRY_DSN: "${SENTRY_DSN}"
-        LOG_EXECUTION_ID: "true"
-        EOF
+        python3 - <<'PYENV'
+        import json, os
+        with open("env.yaml", "w") as destination:
+            json.dump({
+                "NODE_ENV": os.environ["ENVIRONMENT"],
+                "SENTRY_DSN": os.environ["SENTRY_DSN"],
+                "SERVER_API_URL": os.environ["SERVER_API_URL"],
+                "TASK_INTERNAL_SECRET": os.environ["TASK_INTERNAL_SECRET"],
+                "LOG_EXECUTION_ID": "true",
+            }, destination)
+        PYENV
 
     - name: Capture current serving revision
       id: prev
