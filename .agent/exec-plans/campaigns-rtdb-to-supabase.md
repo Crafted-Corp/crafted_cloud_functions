@@ -12,14 +12,9 @@ own those repositories. This plan owns `crafted_cloud_functions/` and edits noth
 
 Worktree: `/home/gustavo/dev/crafted/.worktrees/feature/campaigns-rtdb-migration-plan-crafted_cloud_functions`,
 branch `feature/campaigns-rtdb-migration-plan`, cut from `origin/dev` at `23de82e` and brought forward to
-`2788a2f` on 2026-12-08. All edits happen there, never on `dev`.
+`2788a2f` on 2026-12-08. Plan edits happen there. The three function changes share the draft PR 39 worktree.
 
-Authorization state: **Gustavo authorized the first part of milestone 2 for `creator-outreach` on
-2026-12-08: recipients from the server, one invitation per email address, and each send's result
-counted on its own. Nothing else is authorized.**
-That part is built on the branch `feature/outreach-server-recipients`, cut from `origin/dev`, in
-the worktree `.worktrees/feature/outreach-server-recipients-crafted_cloud_functions`, and has a
-pull request of its own. The plan stays on this branch and its draft pull request.
+Authorization state: Gustavo authorized milestone 2 implementation and local verification on 2026-12-09. Code stays on draft PR 39 and this plan stays on draft PR 38. Milestone 3 branch preparation and live operations require a separate instruction.
 
 ## Purpose / Big Picture
 
@@ -101,7 +96,11 @@ recipients are and stops reading creators itself.
   written. Original item: the pause list and the switch-back list for the cutover night, handed to the
   server plan's runbook.
 
+- [x] (2026-12-09) Rechecked contract revision 10 and the recorded cutover lists. Draft PR 39 is open at e94c5659.
+
 ## Surprises & Discoveries
+
+- The newly listed totalAnalytics path is server-owned. No function in this stream uses it.
 
 - Observation: the functions do not only read the records that move, they write inside them.
   Analytics totals, Instagram comments and the performance history of each post are children of the
@@ -185,6 +184,9 @@ below: the Studio blast's test for the creator's task copy, and the removal of t
 functions.
 
 ### Settled decisions
+
+- Decision: Build all three adapters with local server doubles. Server deployment and credentials are operator gates before merge. The two legacy folders stay until a separate cutover request.
+  Date/Author: 2026-12-09, Gustavo.
 
 - Decision: every read and every write a function makes on these records goes through the server.
   The functions hold no database key for them and name none of their paths. A creator's social
@@ -344,8 +346,7 @@ function, `NODE_ENV` for a modern one). The result is a table in `Artifacts and 
 
 ### Milestone 2, through the server
 
-The server exposes the endpoints described in its plan's contract and summarized in `Interfaces and
-Dependencies` below. They work on Firebase before the cutover and on Postgres after it, and behave
+The server exposes the endpoints described in the linked contract. They work on Firebase before the cutover and on Postgres after it, and behave
 the same, so this milestone ships whenever it is ready and nothing in this repository changes on
 the cutover night.
 
@@ -383,8 +384,8 @@ This function's work is done in two parts, because the server's endpoints arrive
 The first part needs only the recipients endpoint, which reads creators and does not wait for
 the server's seam: recipients from the server, one invitation per address, `lib/scanner.ts`
 deleted, and the change to how `lib/email.ts` waits, below. In that part `storeResults` still
-writes Firebase as it does today. The second part, the result stored through the server, follows
-when the server has the endpoints under `/api/internal/tasks/`.
+writes Firebase as it does today. The second part uses server doubles until the task endpoints are deployed to dev.
+Both the recipients and task endpoints must be live before this combined PR merges.
 
 `lib/email.ts` also changes how it waits for SendGrid. Today both senders pass the whole array to
 `sgMail.send(personalizations, true)` (lines 157 and 210), which fails as one if any message is
@@ -456,19 +457,18 @@ and, for the blast's scan:
     grep -rn 'ref("users")' functions/creator-outreach --include='*.ts' \
       --exclude-dir=node_modules --exclude-dir=dist
 
-A local run of a modern function against the dev server, from its folder:
-
-    cd functions/process-instagram-comments
-    NODE_ENV=dev SERVER_API_URL=<dev server address> TASK_INTERNAL_SECRET=<dev secret> npm run dev
-
-then, from another terminal, `curl -X POST 'http://localhost:8080/?campaign_id=<a dev campaign>'`.
-The answer carries `campaigns`, `postsProcessed`, `commentsCollected`, `skipped` and `failed`.
+For pre-deploy checks, run the local handlers with the server, Firebase and social APIs mocked.
+Once the task endpoints are available, the operator can benchmark analytics in a local
+or dedicated dev-targeted instance with verified dev-only settings, using a large campaign.
+Time the campaign GET and scheduled batch shapes, record the post count and write count,
+and compare the slowest run with the deployed timeout before approving rollout.
+The existing dev-hosted legacy function targets production and is excluded.
 
 ## Validation and Acceptance
 
 Milestone 1 is accepted when the table has a row for each of the five functions in each project.
 
-Milestone 2 is accepted in three steps. First, the search above finds the records' paths only in
+Milestone 2 is accepted in three steps. Hosted checks are operator work. First, the search above finds the records' paths only in
 the two folders milestone 3 removes, and in tests, and the search for the blast's scan finds
 nothing. Second, before the staging server runs on
 Postgres: a run for one dev campaign reports the same `postsProcessed` as the same run on the
@@ -541,9 +541,9 @@ Deployed and not called in the last 30 days: `studioOutreach`, `getBalancedUsers
 `loadusers-prod`. "Last call" is the newest request in the hosting project's request logs within
 30 days, read as a timestamp only.
 
-For the cutover night, milestone 4's lists follow from the table. To pause in step 17 and switch
-back on in step 20: `process-instagram-comments-prod` and `refreshAllCamapaignAnalytics`, both in
-`crafted-dev-v1`, `us-central1`. For the staging rehearsal: `process-instagram-comments-staging`.
+For the cutover night, pause `process-instagram-comments-prod`,
+`refreshAllCamapaignAnalytics` and `processTrafficClicks` in step 17. Restore the paused writers in
+step 20 when the server runbook permits it. All three jobs are in `crafted-dev-v1`, `us-central1`. For the staging rehearsal: `process-instagram-comments-staging`.
 
 Check evidence for the first part of milestone 2 (pull request 39, branch
 `feature/outreach-server-recipients`, head `e94c565`, base `dev` at `2788a2f`), 2026-12-08, Node
@@ -566,37 +566,9 @@ request to the server times out after 30 seconds with no retry.
 
 ## Interfaces and Dependencies
 
-The endpoints are served by the `server/` repository, which builds them before this plan's
-milestone 2 can start. All but the blast's recipients are under
-`{SERVER_API_URL}/api/internal/tasks/`; the recipients are at
-`{SERVER_API_URL}/api/internal/outreach/recipients`. Every one requires the header
-`x-task-internal-secret` and answers 401 without it. A body is the same JSON value the function
-stores in Firebase today.
-
-    GET   amplify-posts?campaign_id=&cursor=&limit=
-            200 { rows: AmplifyPostRow[], next_cursor: string | null }
-            404 when campaign_id is given and no such campaign exists
-    POST  /api/internal/outreach/recipients          (its own path, not under tasks/)
-            body { product: "studio", regions: string[], cursor? }
-              or { product: "amplify", states: string[], platforms: string[],
-                   follower_count: [number, number], cursor? }
-            200 { recipients: BlastRecipient[], next_cursor: string | null }
-
-    POST  amplify-campaigns/{campaignId}/tasks/{taskId}/posts/{postId}/performance    one entry
-    POST  amplify-campaigns/{campaignId}/historical-analytics                          one point
-    PATCH amplify-campaigns/{campaignId}/realtime-analytics                            totals, merged
-    PUT   amplify-campaigns/{campaignId}/instagram-comments/{postId}                   the comments
-    PUT   amplify-campaigns/{campaignId}/invites                                       a blast's result
-    PUT   studio-tasks/{taskId}/invites                                                a blast's result
-
-    AmplifyPostRow = { campaign_id, brand_id, campaign_status, task_id, post_id, creator_id,
-                       platform, media_id, link, short_link, last_performance, performance? }
-    BlastRecipient = { id, email, name, tiktok_suggested_rate?, instagram_suggested_rate? }
-
-Recipients arrive in order of creator id, and a recipient's `name` is the addressee's name on
-the creator's address, or empty. `last_performance` is the newest stored entry or null.
-`performance`, every stored entry, is
-present only for a post with no `media_id`.
+The functions implement C3/C4 from the linked authority. The post-list client expects
+a page object with `rows` and `next_cursor`. The page field needs to be confirmed with
+the server session because C3 currently specifies the row shape and cursor only.
 
 At the end of milestone 2 these exist in this repository:
 
@@ -621,7 +593,7 @@ Each modern function is its own package, so the small client is written in each 
 
 [Authoritative contract](server/.agent/exec-plans/campaigns-rtdb-to-supabase.md#the-cross-repo-contract),
 in the `server/` repository on the branch `feature/campaigns-rtdb-migration-plan` (pull request 525
-of `crafted_web_api`). This plan relies on revision 9 of 2026-12-08, items C3 (the functions'
+of `crafted_web_api`). This plan relies on revision 10 of 2026-12-08, items C3 (the functions'
 door), C4 (the blast) and C6 (the order things ship).
 
 ## Non-Goals
@@ -738,3 +710,7 @@ the two functions to remove is not deployed anywhere and the other has had no ca
 2026-11-11, a function named `studioOutreach` is deployed that this repository does not hold, and
 every environment's functions and jobs live in the dev project. `Progress` marks milestone 1 and
 the lists of milestone 4.
+
+## Revision note 12 — 2026-12-09, Codex
+
+Updated authorization, progress, the cutover schedule list and the contract citation. Contract revision 10 changes no function call.
