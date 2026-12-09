@@ -100,6 +100,15 @@ recipients are and stops reading creators itself.
 
 ## Surprises & Discoveries
 
+- An active campaign with at least one task and zero posts used to get zero realtime totals and
+  a zero historical point. Completed campaigns and campaigns with no tasks skipped both writes.
+  The post-only C3 list cannot distinguish those cases. The direct GET can keep its 200 result
+  for a known empty campaign, but reproducing the two writes requires metadata for zero-post
+  campaigns in both the filtered and the unfiltered read. The server owner has that contract
+  decision.
+  Evidence: `refreshAllCampaignAnalytics/utils.js` at `2788a2f`, early returns and final aggregate
+  writes in `processCampaignAnalytics`.
+
 - The newly listed totalAnalytics path is server-owned. No function in this stream uses it.
 
 - Observation: the functions do not only read the records that move, they write inside them.
@@ -714,3 +723,9 @@ the lists of milestone 4.
 ## Revision note 12 — 2026-12-09, Codex
 
 Updated authorization, progress, the cutover schedule list and the contract citation. Contract revision 10 changes no function call.
+
+## Revision note 13 — 2026-12-09, Codex
+
+Recorded the C3 zero-post analytics parity gap in Surprises & Discoveries. The dashboard
+response can be preserved under revision 10. Reinstating the old zero writes needs a
+server agreement on what to return for a campaign that has tasks but no submitted posts.
