@@ -111,7 +111,15 @@ recipients are and stops reading creators itself.
   endpoints are live on dev, and compare a representative dev run against the production time
   limit before promotion.
 
+- [x] (2026-12-09) Rename the analytics source folder and registered entry point in draft
+  PR 39 at `a792709`. The production deployment keeps its existing name.
+
 ## Surprises & Discoveries
+
+- The repository instruction tree still has the old analytics folder label. The generator's
+  check reports that the tracked `AGENTS.md` already differs from its source. The rename
+  updates the README and active build and deployment paths without refreshing the instruction
+  pair.
 
 - The existing analytics loop accumulates post queues across tasks. A two-task local
   characterization at `29bbf30` appended three performance entries, totaled 12 views and
@@ -212,11 +220,12 @@ functions.
 
 ### Settled decisions
 
-- Decision: Use the modern functions workspace and Node 22 deployment pattern for
-  `refreshAllCampaignAnalytics`, with the existing production name and HTTP entry point.
-  Rationale: The dashboard and scheduled job already call that name. Separate dev and staging
-  targets can exercise the same build with matching Firebase and server environments.
-  Date/Author: 2026-12-09, Gustavo's modernization request.
+- Decision: Use the modern functions workspace and Node 22 deployment pattern. The folder
+  and HTTP entry point are `refresh-all-campaign-analytics`. Production keeps the deployed
+  name `refreshAllCampaignAnalytics`.
+  Rationale: The source follows the repository standard. The dashboard and scheduled job
+  already call the deployed production name. Dev and staging use their own hosts and settings.
+  Date/Author: 2026-12-09, Gustavo's modernization and naming requests.
 - Decision: Keep Scheduler management with the existing runbook. Validate cold start with a
   localhost preflight, which returns before analytics begins.
   Rationale: Existing job targets already point to the production function, and a GET would
@@ -309,7 +318,7 @@ that moves.
 This repository holds Google Cloud Functions for Crafted's legacy stack. Each folder under
 `functions/` is one function. Five packages use TypeScript, repository-wide checks and deployment
 workflows. They are `creator-outreach`, `process-instagram-comments`, `refresh-instagram-rates`,
-`refresh-tiktok-rates` and `refreshAllCampaignAnalytics`. The remaining six use standalone
+`refresh-tiktok-rates` and `refresh-all-campaign-analytics`. The remaining six use standalone
 JavaScript packages. The trace below describes the original Firebase source at `23de82e`.
 
 All of them talk to Firebase Realtime Database through the Admin SDK. Firebase is one large JSON
@@ -445,16 +454,17 @@ the intended data project. The README covers the operator setup.
 
 ### Milestone 2 follow-up, modernize analytics packaging and delivery
 
-Make `functions/refreshAllCampaignAnalytics` a Node 22, strict TypeScript npm workspace with the
-same Nx, Biome, Vitest and standalone buildpack flow as `process-instagram-comments`. Keep the
-legacy function folder and HTTP entry point. Split the handler and analytics, the task API client,
+Use `functions/refresh-all-campaign-analytics` as the Node 22, strict TypeScript npm workspace
+and register `refresh-all-campaign-analytics` as the HTTP entry point. The TypeScript handler
+identifier stays `refreshAllCampaignAnalytics`. The workspace follows the Nx, Biome, Vitest
+and standalone buildpack flow of `process-instagram-comments`. Split the handler and analytics, the task API client,
 the social API calls and environment-specific Firebase initialization into typed modules under
 that folder. Carry equivalent tests into the workspace and remove the superseded JavaScript
 files and their entries in the shared legacy harness.
 
 Add a deploy action and workflows for quality checks, a compiled cold-start probe using a
-local CORS preflight, and a buildpack preview. Dev and staging deploy to separately named
-functions on their corresponding base updates. Production is an approved promotion to the
+local CORS preflight, and a buildpack preview. Dev and staging deploy to `refresh-all-campaign-analytics-dev` and
+`refresh-all-campaign-analytics-staging` on their corresponding base updates. Production is an approved promotion to the
 existing `refreshAllCampaignAnalytics` name, preserving its dashboard URL and Scheduler target.
 The workflows have no Scheduler commands. Use the hosting project and region variables and
 matching Firebase key, task API settings and Bitly secret for each environment. Record the
@@ -557,6 +567,16 @@ folders were removed. If the server's secret is rotated, the functions answer wi
 store nothing until theirs is updated.
 
 ## Artifacts and Notes
+
+The naming change is commit `a792709` in draft PR 39. All four local gates passed
+(`npm run check:ci` 1.856 s, `npm run typecheck` 3.157 s, `npm run test:ci` 3.573 s,
+`npm run build` 4.154 s), with 288 tests in 23 files. Standalone install and build took
+5.152 s. The compiled localhost CORS preflight returned 204 in 1.970 s with the registered
+target `refresh-all-campaign-analytics`. Deployment doubles verify the exact existing
+production name and both new nonproduction names with the renamed source and entry point.
+The root lock diff changes only the workspace path. Both analytics GitHub runs passed
+quality, cold-start smoke and the buildpack preview on `a792709`. All deployment jobs
+were skipped on the feature branch and draft PR.
 
 The analytics modernization is commit `d156e72` in draft PR 39. On Node 22.22.0 and npm 10.9.4,
 the five-workspace checks passed on 2026-12-09. `npm run check:ci` took 2.180 s,
@@ -822,3 +842,10 @@ Reconciled the live plan with the validated Node 22 and TypeScript modernization
 Recorded packaging and cold-start evidence, the measured legacy aggregation behavior and the
 remaining environment, endpoint and timing gates. The README records the operator promotion and
 recovery steps.
+
+## Revision note 17 — 2026-12-09, Codex
+
+Gustavo approved the repository's kebab-case naming for the analytics source folder and entry
+point. The proposed dev and staging names use that spelling with their environment suffixes.
+The existing production name stays in place for the dashboard and Scheduler. Local check and
+standalone build evidence is in Artifacts and Notes.
