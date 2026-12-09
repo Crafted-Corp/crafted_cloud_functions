@@ -1,0 +1,49 @@
+name: campaign-analytics Production Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Git SHA or tag to promote to production (defaults to the current main)."
+        required: false
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-prod:
+    runs-on: ubuntu-latest
+    environment: prod
+    strategy:
+      fail-fast: false
+      matrix:
+        function: [refreshAllCampaignAnalytics]
+    concurrency:
+      group: campaign-analytics-deploy-${{ matrix.function }}-prod
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy the existing production analytics function
+        uses: ./.github/actions/deploy-campaign-analytics
+        with:
+          environment: prod
+          project: ${{ vars.GCP_PROJECT }}
+          region: ${{ vars.GCP_REGION || 'us-central1' }}
+          firebase-sa-key: ${{ secrets.FIREBASE_SA_KEY }}
+          server-api-url: ${{ vars.SERVER_API_URL }}
+          task-internal-secret: ${{ secrets.TASK_INTERNAL_SECRET }}
+          sentry-dsn: ${{ secrets.SENTRY_DSN }}
+          bitly-access-token: ${{ secrets.BITLY_ACCESS_TOKEN }}

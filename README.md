@@ -14,7 +14,10 @@ Two tooling generations live here side by side:
 - **`refresh-instagram-rates` and `refresh-tiktok-rates`** are the two monthly rate functions on
   the same template, with their own workflows and a pipeline-managed Cloud Scheduler job each;
   see [Monthly rate refresh](#monthly-rate-refresh).
-- **All other functions** remain on the **legacy per-directory pattern** — each is a standalone
+- **`refreshAllCampaignAnalytics`** uses the modern TypeScript workspace and an analytics-only
+  deployment workflow. Its production deployment retains the existing public function name.
+  See [Campaign analytics infrastructure](#campaign-analytics-infrastructure).
+- **The remaining legacy functions** use the **per-directory pattern** — each is a standalone
   plain-JavaScript folder with its own `package.json` and `node_modules`, no shared tooling, and
   no CI. Migrating them to the `creator-outreach` template is future, separately green-lit work.
 
@@ -30,7 +33,7 @@ crafted_cloud_functions/
 │   ├── getBalancedUsers/              ← legacy JS
 │   ├── loadUsers/                     ← legacy JS
 │   ├── processInstagramComments/      ← legacy JS
-│   ├── refreshAllCampaignAnalytics/   ← legacy JS
+│   ├── refreshAllCampaignAnalytics/   ← MODERN (TypeScript, CI/CD) — campaign analytics
 │   ├── refreshTokens/                 ← legacy JS
 │   ├── updateCampaignCreatorSocials/  ← legacy JS
 │   └── updateInstagramDemographics/   ← legacy JS
@@ -132,8 +135,8 @@ manual per-environment deploy and the production promotion.
   `SERVER_API_URL` and `TASK_INTERNAL_SECRET` (see
   [Recipients from the server](#recipients-from-the-server)).
 
-Besides the two rate functions ([Monthly rate refresh](#monthly-rate-refresh)), every other
-function in `functions/` is still on the legacy per-directory JavaScript pattern described above.
+The rate functions, daily Instagram comments and campaign analytics also use the modern
+TypeScript template. Their deployment sections describe their environment settings.
 
 ## Multi-env layout (one shared hosting project, env-in-name)
 
@@ -415,7 +418,6 @@ scripts, not maintained regression tests.
 | `functions/refreshTokens` | `refreshTiktokAccessTokens` | Refresh TikTok and Instagram Login tokens | `user_id` |
 | `functions/updateInstagramDemographics` | `fetchAndUpdateInstagramDemographics` | Refresh Instagram audience demographics | `user_id` |
 | `functions/processInstagramComments` | `processInstagramComments` | Collect comments for campaign posts | `campaign_id` |
-| `functions/refreshAllCampaignAnalytics` | `refreshAllCampaignAnalytics` | Refresh campaign performance and link clicks | `campaign_id` |
 
 ### Experience flags and background maintenance
 
@@ -457,7 +459,7 @@ insufficient.
 The dev Firebase project is `crafted-dev-v1`, with database URL
 `https://crafted-dev-v1-default-rtdb.firebaseio.com`.
 
-All four functions require `PRODEV`. Token refresh additionally requires
+The legacy functions in this table require `PRODEV`. Token refresh additionally requires
 `TIKTOK_CLIENT_KEY` and `TIKTOK_CLIENT_SECRET`; missing values return 500 before
 user reads. Campaign analytics uses `BITLY_ACCESS_TOKEN` for short-link clicks.
 Vendor access/refresh tokens are read from each creator's Firebase social node.
@@ -467,8 +469,8 @@ standalone source; do not rely on a sibling folder being deployed with it.
 
 Instagram calls select their host from the creator's `api_path`: `"instagram"`
 uses `graph.instagram.com/v24.0`; absent or Facebook paths use
-`graph.facebook.com/v24.0`. Keep the four standalone `graphHost.js` copies
-identical (`refresh-instagram-rates` has its TypeScript equivalent in `lib/graph-host.ts`). Account reads use `instagram_user_id` on the Instagram path and
+`graph.facebook.com/v24.0`. The legacy standalone `graphHost.js` copies follow the same routing as the modern
+rate and analytics implementations. Account reads use `instagram_user_id` on the Instagram path and
 `instagram_business_account_id` on the Facebook path. Campaign analytics caches
 each creator's Instagram node for one HTTP invocation and rereads it next time.
 
@@ -532,25 +534,9 @@ gcloud functions deploy "$SOCIAL_FUNCTION" \
   --trigger-http --env-vars-file=/private/path/social-runtime-env.yaml
 ```
 
-For `refreshAllCampaignAnalytics`, the private runtime env file must also contain
-`SERVER_API_URL` for the intended server environment and `TASK_INTERNAL_SECRET` matching
-that server's value with at least 32 characters. Retain `PRODEV`, Bitly and any other
-existing settings. Confirm the inspected runtime supports built-in `fetch`,
-`URL.canParse` and `AbortSignal.timeout` before deploying this adapter. The modern
-functions target nodejs22. Before the operator deploys, validate those two settings privately
-and stop if either is missing or the secret is short. The function reads submitted
-posts and earlier performance from the server and sends one awaited request for each
-performance entry, historical point and realtime total. Its social tokens still come
-from `users/{uid}/creator_socials`.
-
-The operator checks the time limit on dev before promotion. Use the metadata command
-above to record `serviceConfig.timeoutSeconds`, verify that the selected server and
-Firebase credentials both target dev, and run an authorized campaign and nightly-sized
-sample on dev. Compare the observed duration and request count with the configured
-limit, retaining time for the 30-second server request timeout. The newly awaited writes
-increase run time. The dashboard's GET with `campaign_id` and its CORS response use the
-same public entry point. Under the post-list contract a known campaign with zero submitted
-posts succeeds without a write because the response supplies no campaign metadata.
+`refreshAllCampaignAnalytics` follows the separate modern deployment below. Its legacy
+`PRODEV` bundle is the previous release. The analytics production workflow preserves that
+existing endpoint while installing the environment-checked TypeScript implementation.
 
 Prepare the complete env file for that function and environment, retaining its
 existing required variables; `--env-vars-file` replaces the runtime env set.
@@ -577,8 +563,8 @@ node_modules/.bin/tsc --noEmit --strict --target es2022 --module nodenext \
 ```
 
 Run `node --check` on each edited legacy JavaScript file. Root `check:ci`,
-`typecheck`, `test:ci` and `build` scripts cover the three workspace members; they do
-not exercise these standalone legacy handlers. Run these checks from an isolated
+`typecheck`, `test:ci` and `build` scripts cover the modern workspace functions, including
+campaign analytics. The standalone legacy handlers use the separate regression command above. Run these checks from an isolated
 install or matching dependency link, without installing through a shared link.
 
 Live verification writes data and calls vendor APIs. Use only run-tagged dev
@@ -906,3 +892,74 @@ The comments function reads paged submitted posts and replaces each post's compl
 comment array through the server. The outreach function stores the blast result through
 one product-specific invites endpoint. The server owns all Firebase copies during the
 rollback period. A failed result write reports an error after sends have settled.
+
+
+## Campaign analytics infrastructure
+
+`functions/refreshAllCampaignAnalytics` is the TypeScript package
+`@crafted/refresh-all-campaign-analytics`, built with Node 22, Nx, Biome and Vitest.
+The registered HTTP target stays `refreshAllCampaignAnalytics`. `npm ci` at the root installs
+its workspace dependencies. Its own standalone lock supports the GCF source build, which runs
+`gcp-build`, compiles TypeScript and copies the selected Firebase key into `dist/config`.
+
+`.github/workflows/campaign-analytics-build.yml` checks all workspaces, boots the compiled
+function locally with a synthetic Firebase key, and builds its standalone source with the
+Google Node 22 buildpack. The local probe sends CORS `OPTIONS`, which returns 204 before any
+analytics processing. The workflow deploys from `dev` to `refreshAllCampaignAnalytics-dev`
+and from `main` to `refreshAllCampaignAnalytics-staging` in the shared `GCP_PROJECT`. These
+new targets are private. Cloud Scheduler configuration is an operator responsibility.
+
+`.github/workflows/campaign-analytics-deploy-prod.yml` promotes a selected ref through the
+existing `prod` GitHub Environment approval. Configure its required reviewer and main-only
+deployment branch rule before promotion. The action updates the existing Gen2 HTTP function
+named exactly `refreshAllCampaignAnalytics`. The dashboard URL stays attached to that resource.
+It first reads selected serving metadata and the existing Cloud Run traffic split. An absent
+function or incomplete metadata stops deployment. Memory, CPU when declared, timeout,
+concurrency, instance bounds, service account and ingress are carried forward. The action
+omits authentication flags on this update, retaining the current public invoker policy. An approved
+promotion sends all traffic to the newly deployed revision. A failed deployment restores the
+captured percentages.
+
+Set `SERVER_API_URL` as a GitHub Environment variable and `TASK_INTERNAL_SECRET`,
+`FIREBASE_SA_KEY` and `BITLY_ACCESS_TOKEN` as secrets in each `dev`, `staging` and `prod`
+Environment. The secret needs at least 32 characters. The Firebase key's project must match
+`NODE_ENV`, selecting `crafted-dev-v1`, `crafted-staging-v1` or `crafted-v1` respectively.
+`SENTRY_DSN` may use the existing repository secret with an Environment override. Hosting
+`GCP_PROJECT`, `GCP_REGION` and deploy credential `GCP_SA_KEY` follow the existing workflows.
+Missing runtime settings and a mismatched Firebase project fail before deployment. Runtime
+env files are serialized as JSON and removed along with the materialized key after the action.
+
+### Inspect and deploy campaign analytics
+
+The server must ship the internal post listing and all three analytics write endpoints before
+this adapter is promoted. An operator verifies the missing-header 401 on dev and configures the
+matching secret and server origin for every selected environment. The function asks that server
+for posts and earlier performance. It awaits the performance append, historical append and
+realtime merge requests, while reading social tokens from the selected Firebase creator node.
+
+Before production promotion, an operator records the current production timeout using only
+selected metadata, then verifies both the new private dev target and the server target are dev.
+An explicitly authorized dev run for one campaign and a nightly-sized sample establishes elapsed
+time and server request counts. Compare those measurements with the production timeout and keep
+headroom for each request's 30-second ceiling. The adapter's awaited writes increase run time.
+If the existing timeout is insufficient, the operator approves a separate resource change before
+promotion. The deployment action preserves the current limit. The dashboard's GET with
+`campaign_id`, CORS answer and unknown-campaign 404 are covered by the local function tests.
+A known campaign with zero submitted posts succeeds without storing totals because its post
+listing carries no campaign metadata.
+
+An operator deploys and verifies this adapter before the migration rehearsal. On the cutover
+night the server runbook owns the pause and restore of `refreshAllCamapaignAnalytics`,
+`process-instagram-comments-prod` and `processTrafficClicks`. The two legacy function deletions
+remain separate operator steps. This workflow performs no Scheduler action or hosted invocation.
+The functions need no cutover-night redeployment.
+
+### Recover campaign analytics
+
+A failed production deployment restores the captured Cloud Run revision percentages, including
+an existing split. This step makes no HTTP request to the deployed function. A later operator
+rollback restores a reviewed preceding release with its matching valid settings and existing
+service configuration. Before the data cutover, a legacy release may read Firebase directly.
+After the cutover, keep the server-backed adapter and roll back the server according to its
+migration runbook. That preceding server release still serves the same internal endpoints from
+Firebase. A code rollback does not undo completed performance writes.

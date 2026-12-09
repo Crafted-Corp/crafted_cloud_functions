@@ -1,42 +1,41 @@
 {
-  "name": "api",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "test": "node --test __tests__/utils.test.ts",
-    "start": "node index.js",
-    "dev": "functions-framework --target=refreshAllCampaignAnalytics"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "dependencies": {
-    "@google-cloud/functions-framework": "^3.0.0",
-    "@sendgrid/mail": "^7.7.0",
-    "@sentry/node": "^7.112.2",
-    "@sentry/profiling-node": "^7.112.2",
-    "addressit": "^1.8.2",
-    "agora-access-token": "^2.0.4",
-    "axios": "^0.21.1",
-    "body-parser": "^1.19.0",
-    "cors": "^2.8.5",
-    "dotenv": "^16.0.0",
-    "express": "^4.17.1",
-    "facebook-node-sdk": "^0.2.0",
-    "fetch": "^1.1.0",
-    "firebase": "^8.6.3",
-    "firebase-admin": "^9.9.0",
-    "fuzzy": "^0.1.3",
-    "latest": "^0.2.0",
-    "moment": "^2.29.1",
-    "moment-timezone": "^0.5.37",
-    "ngrok": "^5.0.0-beta.2",
-    "node-cron": "^3.0.2",
-    "node-fetch": "^3.3.2",
-    "nodemailer": "^6.9.5",
-    "openai": "^4.29.2",
-    "puppeteer": "^19.7.0",
-    "stripe": "^8.222.0"
-  }
+    "name": "@crafted/refresh-all-campaign-analytics",
+    "version": "1.0.0",
+    "description": "Campaign analytics refresh through the internal tasks API",
+    "main": "dist/index.js",
+    "scripts": {
+        "build": "tsc -p tsconfig.json && mkdir -p dist/config && (cp config/*.json dist/config/ 2>/dev/null || true)",
+        "gcp-build": "npm run build",
+        "typecheck": "tsc --noEmit -p tsconfig.json",
+        "dev": "npm run build && functions-framework --target=refreshAllCampaignAnalytics",
+        "start": "functions-framework --target=refreshAllCampaignAnalytics",
+        "lint": "biome lint --write .",
+        "format": "biome format --write .",
+        "check": "biome check --write .",
+        "check:ci": "biome ci .",
+        "test": "vitest run",
+        "test:ci": "vitest run",
+        "test:watch": "vitest"
+    },
+    "keywords": [],
+    "author": "",
+    "license": "ISC",
+    "engines": {
+        "node": ">=22.0.0"
+    },
+    "dependencies": {
+        "@google-cloud/functions-framework": "^3.0.0",
+        "@sentry/node": "^7.112.2",
+        "cors": "^2.8.5",
+        "dotenv": "^16.0.0",
+        "firebase-admin": "^9.9.0",
+        "axios": "^0.21.1",
+        "moment": "^2.29.1"
+    },
+    "devDependencies": {
+        "typescript": "^5.8.2",
+        "@types/node": "^22.0.0",
+        "@types/cors": "^2.8.17",
+        "vitest": "^3.0.0"
+    }
 }
