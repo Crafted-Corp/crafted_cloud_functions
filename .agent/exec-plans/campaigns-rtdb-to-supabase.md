@@ -77,17 +77,21 @@ recipients are and stops reading creators itself.
   `crafted_web_api` pull request 567. One tech-lead review of both together found no defect on
   this side. Nothing is deployed, and no blast has run against a deployed server yet. Evidence
   in `Artifacts and Notes`.
-- [ ] Before pull request 39 merges: the server endpoint live in that environment, and the secret
-  `TASK_INTERNAL_SECRET` and the variable `SERVER_API_URL` set in the GitHub Environment of the
-  same name. By a person.
-- [ ] Milestone 2, second part, `creator-outreach`: the blast's result stored through the server.
+- [ ] Before pull request 39 merges, the server owner deploys the recipients endpoint and all
+  seven task endpoints. An operator configures the matching server and GitHub Environment
+  settings, confirms 401 without the header on dev and checks analytics timing with dev data.
+- [x] (2026-12-09) Milestone 2, second part, `creator-outreach` stores blast results through
+  the server in draft pull request 39.
 - [x] (2026-12-09) Milestone 1: the deployed functions and the scheduler jobs were listed in the
   three Crafted projects, read-only, with `gcloud` under the access Gustavo set up that morning
   for this purpose. No function was invoked and no setting was read except each modern function's
   `NODE_ENV`. The table is in `Artifacts and Notes`, and what it changed is in `Surprises &
   Discoveries`.
-- [ ] Milestone 2: the three functions that stay read and write these records through the server.
-  Ships before the cutover.
+- [x] (2026-12-09) Milestone 2 implementation. Comments and analytics use paginated server
+  reads and awaited writes. Local tests cover pagination, campaign scope, 404, partial sends,
+  write failures and the dashboard response.
+- [ ] Milestone 2 hosted acceptance. Exercise the three functions against the server on
+  approved dev or staging data once the endpoints are available, then ship before the rehearsal.
 - [ ] Milestone 3: the two legacy functions are removed from production and from the repository,
   in the cutover window.
 - [x] (2026-12-09) Milestone 4, the lists: written from the table, in `Artifacts and Notes`. The
@@ -96,7 +100,7 @@ recipients are and stops reading creators itself.
   written. Original item: the pause list and the switch-back list for the cutover night, handed to the
   server plan's runbook.
 
-- [x] (2026-12-09) Rechecked contract revision 10 and the recorded cutover lists. Draft PR 39 is open at e94c5659.
+- [x] (2026-12-09) Rechecked contract revision 10 and the recorded cutover lists. Draft PR 39 stayed open for the second half of milestone 2.
 
 ## Surprises & Discoveries
 
@@ -252,13 +256,17 @@ functions.
 - Decision: a function that cannot reach the server stops with an error and writes nothing.
   Rationale: the alternative is falling back to the Firebase records, which is exactly the silent
   stale read this plan removes. A blast that cannot get its recipients sends no email. Once its
-  emails have gone out, a failed store of the result is an error in the function's answer, as a
-  failed Firebase write is today, and no email is sent twice.
+  emails have gone out, a failed result write returns 500. The function makes no automatic
+  retry. An operator checks delivery before repeating the blast because a second run can resend.
   Date/Author: 2026-12-07, Gustavo.
 
 ## Outcomes & Retrospective
 
-Nothing is built. The trace is done, and two rulings shaped the plan after it. The first, that
+The three function changes and deploy guards are in draft pull request 39. Local tests use
+server doubles while the server routes are built. The operator checks and pre-rehearsal rollout
+are pending. The pause and resume lists are ready for the server runbook.
+
+The trace is done, and two rulings shaped the plan after it. The first, that
 reads and writes both go through the server, made the plan simpler than its first draft: the
 functions no longer care where their results are kept, so the question of where analytics and
 comments live after the move left this repository altogether. The second, that every function is
@@ -454,7 +462,8 @@ They do not exercise the legacy handlers. For `refreshAllCampaignAnalytics`:
 
     node --check functions/refreshAllCampaignAnalytics/campaign.js
     node --check functions/refreshAllCampaignAnalytics/utils.js
-    node --experimental-strip-types --test __tests__/legacySocialFunctions.test.ts
+    node --experimental-strip-types --test __tests__/legacySocialFunctions.test.ts \
+      functions/refreshAllCampaignAnalytics/__tests__/utils.test.ts
 
 The search that milestones 2 and 3 are measured by:
 
@@ -498,9 +507,9 @@ Milestone 4 is accepted when both lists are in the server plan's runbook.
 
 ## Idempotence and Recovery
 
-Every run of these functions can be repeated. A comments run replaces the stored comments for a
-post, and an analytics run appends one performance entry and overwrites the totals; a run repeated
-by mistake adds one more entry per post, as it does today. Going back from milestone 2 is a
+A comments run replaces the stored comments for a post. Each analytics run appends performance
+and history and merges realtime totals. Retrying an analytics run can add another entry. A blast
+whose result write failed may already have sent invitations. Confirm delivery before a repeat. Going back from milestone 2 is a
 redeploy of the previous revision, which reads and writes Firebase directly again; that is safe at
 any time before the cutover and wrong after it, when the previous revision would see only frozen
 records. If the cutover itself is rolled back, the functions need no rollback: the previous server
@@ -510,6 +519,23 @@ folders were removed. If the server's secret is rotated, the functions answer wi
 store nothing until theirs is updated.
 
 ## Artifacts and Notes
+
+Milestone 2 final source is commit `29bbf30` on draft pull request 39. On 2026-12-09,
+Node 22.22.0 and npm 10.9.4 with the worktree's independent install, the modern workspace
+checks against local doubles exited 0. The commands and measured durations were
+`npm run check:ci` 3.237 s, `npm run typecheck` 3.880 s, `npm run test:ci` 3.733 s
+(244 tests in 18 files), and `npm run build` 6.741 s. Both legacy syntax checks exited 0.
+The legacy node test command covered 13 tests in 0.360 s with both
+`__tests__/legacySocialFunctions.test.ts` and
+`functions/refreshAllCampaignAnalytics/__tests__/utils.test.ts`. Workflow YAML and shell
+syntax plus 12 synthetic guard and serialization cases passed. The PR's quality,
+cold-start smoke and build-preview jobs passed. Deployment jobs were skipped.
+
+A combined technical review checked both implementation streams. The fixes on this branch
+restored URL inference when a legacy Instagram post has a null platform and clarified
+recovery when invitations were sent before a failed result write. Both were rechecked locally.
+Hosted function checks, runtime confirmation for the legacy target and an elapsed-time
+measurement on a dev-only run remain operator work.
 
 The trace of 2026-12-07 at `23de82e`, counting the files in each function folder (tests excluded)
 that name one of the paths in `Context and Orientation`:
@@ -600,7 +626,7 @@ Each modern function is its own package, so the small client is written in each 
 
 ## The cross-repo contract
 
-[Authoritative contract](server/.agent/exec-plans/campaigns-rtdb-to-supabase.md#the-cross-repo-contract),
+[Authoritative contract](https://github.com/Crafted-Corp/crafted_web_api/blob/feature/campaigns-rtdb-migration-plan/.agent/exec-plans/campaigns-rtdb-to-supabase.md#the-cross-repo-contract),
 in the `server/` repository on the branch `feature/campaigns-rtdb-migration-plan` (pull request 525
 of `crafted_web_api`). This plan relies on revision 10 of 2026-12-08, items C3 (the functions'
 door), C4 (the blast) and C6 (the order things ship).
@@ -729,3 +755,9 @@ Updated authorization, progress, the cutover schedule list and the contract cita
 Recorded the C3 zero-post analytics parity gap in Surprises & Discoveries. The dashboard
 response can be preserved under revision 10. Reinstating the old zero writes needs a
 server agreement on what to return for a campaign that has tasks but no submitted posts.
+
+## Revision note 14 — 2026-12-09, Codex
+
+Recorded the implementation and verification of the three functions on draft PR 39. Progress,
+the recovery instructions and the remaining operator gates now reflect the awaited writes and
+pre-rehearsal rollout. The authority link points directly to the server plan's contract section.
