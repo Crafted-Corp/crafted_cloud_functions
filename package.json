@@ -8,7 +8,7 @@
     "functions/refresh-instagram-rates",
     "functions/refresh-tiktok-rates",
     "functions/process-instagram-comments",
-    "functions/refreshAllCampaignAnalytics"
+    "functions/refresh-all-campaign-analytics"
   ],
   "scripts": {
     "prepare": "husky",

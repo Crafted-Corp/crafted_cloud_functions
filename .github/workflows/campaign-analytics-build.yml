@@ -3,7 +3,7 @@ name: campaign-analytics Build
 on:
   push:
     paths:
-      - "functions/refreshAllCampaignAnalytics/**"
+      - "functions/refresh-all-campaign-analytics/**"
       - "packages/shared-config/**"
       - "package.json"
       - "package-lock.json"
@@ -16,7 +16,7 @@ on:
       - dev
       - main
     paths:
-      - "functions/refreshAllCampaignAnalytics/**"
+      - "functions/refresh-all-campaign-analytics/**"
       - "packages/shared-config/**"
       - "package.json"
       - "package-lock.json"
@@ -64,7 +64,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        function: [refreshAllCampaignAnalytics]
+        function: [refresh-all-campaign-analytics]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -118,7 +118,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        function: [refreshAllCampaignAnalytics]
+        function: [refresh-all-campaign-analytics]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -150,7 +150,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        function: [refreshAllCampaignAnalytics]
+        function: [refresh-all-campaign-analytics]
     concurrency:
       group: campaign-analytics-deploy-${{ matrix.function }}-dev
       cancel-in-progress: false
@@ -186,7 +186,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        function: [refreshAllCampaignAnalytics]
+        function: [refresh-all-campaign-analytics]
     concurrency:
       group: campaign-analytics-deploy-${{ matrix.function }}-staging
       cancel-in-progress: false

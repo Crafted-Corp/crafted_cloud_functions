@@ -14,7 +14,7 @@ Two tooling generations live here side by side:
 - **`refresh-instagram-rates` and `refresh-tiktok-rates`** are the two monthly rate functions on
   the same template, with their own workflows and a pipeline-managed Cloud Scheduler job each;
   see [Monthly rate refresh](#monthly-rate-refresh).
-- **`refreshAllCampaignAnalytics`** uses the modern TypeScript workspace and an analytics-only
+- **`refresh-all-campaign-analytics`** uses the modern TypeScript workspace and an analytics-only
   deployment workflow. Its production deployment retains the existing public function name.
   See [Campaign analytics infrastructure](#campaign-analytics-infrastructure).
 - **The remaining legacy functions** use the **per-directory pattern** — each is a standalone
@@ -33,7 +33,7 @@ crafted_cloud_functions/
 │   ├── getBalancedUsers/              ← legacy JS
 │   ├── loadUsers/                     ← legacy JS
 │   ├── processInstagramComments/      ← legacy JS
-│   ├── refreshAllCampaignAnalytics/   ← MODERN (TypeScript, CI/CD) — campaign analytics
+│   ├── refresh-all-campaign-analytics/   ← MODERN (TypeScript, CI/CD) — campaign analytics
 │   ├── refreshTokens/                 ← legacy JS
 │   ├── updateCampaignCreatorSocials/  ← legacy JS
 │   └── updateInstagramDemographics/   ← legacy JS
@@ -62,7 +62,7 @@ Each folder inside `functions/` is a separate Google Cloud Function:
 2. **getBalancedUsers**: Retrieves a list of users with their balances.
 3. **loadUsers**: Loads and reformats user data.
 4. **processInstagramComments**: Processes comments from Instagram posts.
-5. **refreshAllCampaignAnalytics**: Refreshes analytics data for campaigns (TikTok + Instagram).
+5. **refresh-all-campaign-analytics**: Refreshes analytics data for campaigns (TikTok + Instagram).
 6. **refresh-instagram-rates**: Monthly refresh of every creator's Instagram suggested rate and
    median plays. (Modern template — see [Monthly rate refresh](#monthly-rate-refresh).)
 7. **refresh-tiktok-rates**: Monthly refresh of every creator's TikTok suggested rate and
@@ -534,7 +534,7 @@ gcloud functions deploy "$SOCIAL_FUNCTION" \
   --trigger-http --env-vars-file=/private/path/social-runtime-env.yaml
 ```
 
-`refreshAllCampaignAnalytics` follows the separate modern deployment below. Its legacy
+`refresh-all-campaign-analytics` follows the separate modern deployment below. Its legacy
 `PRODEV` bundle is the previous release. The analytics production workflow preserves that
 existing endpoint while installing the environment-checked TypeScript implementation.
 
@@ -896,17 +896,17 @@ rollback period. A failed result write reports an error after sends have settled
 
 ## Campaign analytics infrastructure
 
-`functions/refreshAllCampaignAnalytics` is the TypeScript package
+`functions/refresh-all-campaign-analytics` is the TypeScript package
 `@crafted/refresh-all-campaign-analytics`, built with Node 22, Nx, Biome and Vitest.
-The registered HTTP target stays `refreshAllCampaignAnalytics`. `npm ci` at the root installs
+The registered HTTP target is `refresh-all-campaign-analytics`. `npm ci` at the root installs
 its workspace dependencies. Its own standalone lock supports the GCF source build, which runs
 `gcp-build`, compiles TypeScript and copies the selected Firebase key into `dist/config`.
 
 `.github/workflows/campaign-analytics-build.yml` checks all workspaces, boots the compiled
 function locally with a synthetic Firebase key, and builds its standalone source with the
 Google Node 22 buildpack. The local probe sends CORS `OPTIONS`, which returns 204 before any
-analytics processing. The workflow deploys from `dev` to `refreshAllCampaignAnalytics-dev`
-and from `main` to `refreshAllCampaignAnalytics-staging` in the shared `GCP_PROJECT`. These
+analytics processing. The workflow deploys from `dev` to `refresh-all-campaign-analytics-dev`
+and from `main` to `refresh-all-campaign-analytics-staging` in the shared `GCP_PROJECT`. These
 new targets are private. Cloud Scheduler configuration is an operator responsibility.
 
 `.github/workflows/campaign-analytics-deploy-prod.yml` promotes a selected ref through the

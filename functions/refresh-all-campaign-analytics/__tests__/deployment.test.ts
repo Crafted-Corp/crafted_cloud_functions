@@ -113,6 +113,8 @@ describe("analytics deployment", () => {
         const commands = test.commands();
         expect(commands).toContain("run services describe existing-analytics");
         expect(commands).toContain("functions deploy refreshAllCampaignAnalytics ");
+        expect(commands).toContain("--source=functions/refresh-all-campaign-analytics ");
+        expect(commands).toContain("--entry-point=refresh-all-campaign-analytics ");
         for (const flag of [
             "--memory=512Mi",
             "--cpu=1",
@@ -133,11 +135,11 @@ describe("analytics deployment", () => {
         expect(test.commands()).toContain("--to-revisions=revision-a=70,revision-b=30");
     });
 
-    it("creates private suffixed nonproduction targets without production metadata reads", () => {
-        const test = fixture("dev");
+    it.each(["dev", "staging"])("creates a private %s target without production metadata reads", (environment) => {
+        const test = fixture(environment);
         expect(test.run(0)).toBe(0);
         expect(test.run(2)).toBe(0);
-        expect(test.commands()).toContain("functions deploy refreshAllCampaignAnalytics-dev ");
+        expect(test.commands()).toContain(`functions deploy refresh-all-campaign-analytics-${environment} `);
         expect(test.commands()).toContain("--no-allow-unauthenticated");
         expect(test.commands()).not.toContain("describe");
     });

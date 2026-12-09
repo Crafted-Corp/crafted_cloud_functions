@@ -44,8 +44,8 @@ runs:
         from urllib.parse import urlsplit
         environment = os.environ['ENVIRONMENT']
         settings = {
-            'dev': ('crafted-dev-v1', 'devServiceAccountKey.json', 'refreshAllCampaignAnalytics-dev'),
-            'staging': ('crafted-staging-v1', 'stagingServiceAccountKey.json', 'refreshAllCampaignAnalytics-staging'),
+            'dev': ('crafted-dev-v1', 'devServiceAccountKey.json', 'refresh-all-campaign-analytics-dev'),
+            'staging': ('crafted-staging-v1', 'stagingServiceAccountKey.json', 'refresh-all-campaign-analytics-staging'),
             'prod': ('crafted-v1', 'serviceAccountKey.json', 'refreshAllCampaignAnalytics'),
         }
         if environment not in settings:
@@ -61,7 +61,7 @@ runs:
         key = json.loads(os.environ['FIREBASE_SA_KEY'])
         if key.get('project_id') != project:
             raise SystemExit('Firebase key project does not match the selected environment')
-        config = Path('functions/refreshAllCampaignAnalytics/config')
+        config = Path('functions/refresh-all-campaign-analytics/config')
         config.mkdir(parents=True, exist_ok=True)
         (config / key_file).write_text(json.dumps(key))
         runtime = {name: os.environ[name] for name in ('SERVER_API_URL', 'TASK_INTERNAL_SECRET', 'SENTRY_DSN', 'BITLY_ACCESS_TOKEN')}
@@ -116,8 +116,8 @@ runs:
         from pathlib import Path
         command = ['gcloud', 'functions', 'deploy', os.environ['ANALYTICS_FUNCTION_NAME'],
             '--gen2', '--project=' + os.environ['PROJECT'], '--region=' + os.environ['REGION'],
-            '--runtime=nodejs22', '--trigger-http', '--entry-point=refreshAllCampaignAnalytics',
-            '--source=functions/refreshAllCampaignAnalytics', '--env-vars-file=analytics-env.yaml', '--format=none', '--quiet']
+            '--runtime=nodejs22', '--trigger-http', '--entry-point=refresh-all-campaign-analytics',
+            '--source=functions/refresh-all-campaign-analytics', '--env-vars-file=analytics-env.yaml', '--format=none', '--quiet']
         if os.environ['ENVIRONMENT'] == 'prod':
             command.append('--serve-all-traffic-latest-revision')
             config = json.loads((Path(os.environ['RUNNER_TEMP']) / 'analytics-current.json').read_text())['serviceConfig']
@@ -157,6 +157,6 @@ runs:
       if: always()
       shell: bash
       run: |
-        rm -f analytics-env.yaml functions/refreshAllCampaignAnalytics/config/devServiceAccountKey.json \
-          functions/refreshAllCampaignAnalytics/config/stagingServiceAccountKey.json \
-          functions/refreshAllCampaignAnalytics/config/serviceAccountKey.json
+        rm -f analytics-env.yaml functions/refresh-all-campaign-analytics/config/devServiceAccountKey.json \
+          functions/refresh-all-campaign-analytics/config/stagingServiceAccountKey.json \
+          functions/refresh-all-campaign-analytics/config/serviceAccountKey.json
