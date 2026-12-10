@@ -945,8 +945,8 @@ headroom for each request's 30-second ceiling. The adapter's awaited writes incr
 If the existing timeout is insufficient, the operator approves a separate resource change before
 promotion. The deployment action preserves the current limit. The dashboard's GET with
 `campaign_id`, CORS answer and unknown-campaign 404 are covered by the local function tests.
-A known campaign with zero submitted posts succeeds without storing totals because its post
-listing carries no campaign metadata.
+A known campaign with zero submitted posts returns 200 and skips analytics writes. The server
+already serves an empty analytics envelope when there are no stored totals.
 
 An operator deploys and verifies this adapter before the migration rehearsal. On the cutover
 night the server runbook owns the pause and restore of `refreshAllCamapaignAnalytics`,
