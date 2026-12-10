@@ -1,0 +1,162 @@
+name: Deploy campaign analytics
+description: Deploy the analytics HTTP function while retaining the existing production target and serving configuration.
+inputs:
+  environment:
+    description: dev, staging or prod
+    required: true
+  project:
+    description: Shared GCP hosting project
+    required: true
+  region:
+    description: GCP hosting region
+    required: true
+  firebase-sa-key:
+    description: Firebase Admin key for the selected data environment
+    required: true
+  server-api-url:
+    description: Internal tasks server origin for the selected environment
+    required: true
+  task-internal-secret:
+    description: Internal tasks shared secret
+    required: true
+  sentry-dsn:
+    description: Sentry connection for the function
+    required: true
+  bitly-access-token:
+    description: Bitly token for the selected environment
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Validate settings and materialize deployment files
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        FIREBASE_SA_KEY: ${{ inputs.firebase-sa-key }}
+        SERVER_API_URL: ${{ inputs.server-api-url }}
+        TASK_INTERNAL_SECRET: ${{ inputs.task-internal-secret }}
+        SENTRY_DSN: ${{ inputs.sentry-dsn }}
+        BITLY_ACCESS_TOKEN: ${{ inputs.bitly-access-token }}
+      run: |
+        python3 - <<'PY'
+        import json, os
+        from pathlib import Path
+        from urllib.parse import urlsplit
+        environment = os.environ['ENVIRONMENT']
+        settings = {
+            'dev': ('crafted-dev-v1', 'devServiceAccountKey.json', 'refresh-all-campaign-analytics-dev'),
+            'staging': ('crafted-staging-v1', 'stagingServiceAccountKey.json', 'refresh-all-campaign-analytics-staging'),
+            'prod': ('crafted-v1', 'serviceAccountKey.json', 'refreshAllCampaignAnalytics'),
+        }
+        if environment not in settings:
+            raise SystemExit('Unknown deployment environment')
+        project, key_file, function_name = settings[environment]
+        if any(not os.environ.get(key, '').strip() for key in ('FIREBASE_SA_KEY', 'SERVER_API_URL', 'TASK_INTERNAL_SECRET', 'SENTRY_DSN', 'BITLY_ACCESS_TOKEN')):
+            raise SystemExit('Configure every required analytics runtime setting')
+        if len(os.environ['TASK_INTERNAL_SECRET']) < 32:
+            raise SystemExit('TASK_INTERNAL_SECRET requires at least 32 characters')
+        origin = urlsplit(os.environ['SERVER_API_URL'])
+        if origin.scheme != 'https' or not origin.netloc or origin.username or origin.password or origin.path not in ("", "/") or origin.query or origin.fragment:
+            raise SystemExit('SERVER_API_URL must be an HTTPS origin without credentials')
+        key = json.loads(os.environ['FIREBASE_SA_KEY'])
+        if key.get('project_id') != project:
+            raise SystemExit('Firebase key project does not match the selected environment')
+        config = Path('functions/refresh-all-campaign-analytics/config')
+        config.mkdir(parents=True, exist_ok=True)
+        (config / key_file).write_text(json.dumps(key))
+        runtime = {name: os.environ[name] for name in ('SERVER_API_URL', 'TASK_INTERNAL_SECRET', 'SENTRY_DSN', 'BITLY_ACCESS_TOKEN')}
+        runtime.update(NODE_ENV=environment, LOG_EXECUTION_ID='true')
+        Path('analytics-env.yaml').write_text(json.dumps(runtime))
+        with open(os.environ['GITHUB_ENV'], 'a') as destination:
+            destination.write(f'ANALYTICS_FUNCTION_NAME={function_name}\n')
+        PY
+
+    - name: Capture existing production configuration and traffic
+      if: inputs.environment == 'prod'
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+        REGION: ${{ inputs.region }}
+      run: |
+        gcloud functions describe "$ANALYTICS_FUNCTION_NAME" --gen2 --project="$PROJECT" --region="$REGION" \
+          --format='json(environment,eventTrigger,serviceConfig.availableMemory,serviceConfig.availableCpu,serviceConfig.timeoutSeconds,serviceConfig.maxInstanceRequestConcurrency,serviceConfig.maxInstanceCount,serviceConfig.minInstanceCount,serviceConfig.serviceAccountEmail,serviceConfig.ingressSettings,serviceConfig.service)' \
+          > "$RUNNER_TEMP/analytics-current.json"
+        ANALYTICS_SERVICE_NAME=$(python3 - <<'PY'
+        import json, os
+        from pathlib import Path
+        current = json.loads((Path(os.environ['RUNNER_TEMP']) / 'analytics-current.json').read_text())
+        config = current.get('serviceConfig', {})
+        if current.get('environment') != 'GEN_2' or current.get('eventTrigger') or any(not config.get(key) for key in ('service', 'availableMemory', 'timeoutSeconds', 'serviceAccountEmail', 'ingressSettings')):
+            raise SystemExit('Existing production function configuration is incomplete; operator verification required')
+        with open(os.environ['GITHUB_ENV'], 'a') as destination:
+            destination.write('ANALYTICS_SERVICE_NAME=' + config['service'].rsplit('/', 1)[-1] + '\n')
+        print(config['service'].rsplit('/', 1)[-1])
+        PY
+        )
+        gcloud run services describe "$ANALYTICS_SERVICE_NAME" --project="$PROJECT" --region="$REGION" \
+          --format='json(status.traffic)' > "$RUNNER_TEMP/analytics-traffic.json"
+        python3 - <<'PY'
+        import json, os
+        from pathlib import Path
+        traffic = json.loads((Path(os.environ['RUNNER_TEMP']) / 'analytics-traffic.json').read_text()).get('status', {}).get('traffic', [])
+        if not traffic or sum(item.get('percent', 0) for item in traffic) != 100 or any(not item.get('revisionName') for item in traffic):
+            raise SystemExit('Cannot capture existing production traffic for rollback')
+        PY
+
+    - name: Deploy the analytics HTTP function
+      id: deploy
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        PROJECT: ${{ inputs.project }}
+        REGION: ${{ inputs.region }}
+      run: |
+        python3 - <<'PY'
+        import json, os, subprocess
+        from pathlib import Path
+        command = ['gcloud', 'functions', 'deploy', os.environ['ANALYTICS_FUNCTION_NAME'],
+            '--gen2', '--project=' + os.environ['PROJECT'], '--region=' + os.environ['REGION'],
+            '--runtime=nodejs22', '--trigger-http', '--entry-point=refresh-all-campaign-analytics',
+            '--source=functions/refresh-all-campaign-analytics', '--env-vars-file=analytics-env.yaml', '--format=none', '--quiet']
+        if os.environ['ENVIRONMENT'] == 'prod':
+            command.append('--serve-all-traffic-latest-revision')
+            config = json.loads((Path(os.environ['RUNNER_TEMP']) / 'analytics-current.json').read_text())['serviceConfig']
+            mappings = {'availableMemory': 'memory', 'availableCpu': 'cpu',
+                'maxInstanceRequestConcurrency': 'concurrency', 'maxInstanceCount': 'max-instances',
+                'minInstanceCount': 'min-instances', 'serviceAccountEmail': 'service-account'}
+            command.extend('--' + flag + '=' + str(config[key]) for key, flag in mappings.items() if config.get(key) is not None)
+            command.append('--timeout=' + str(config['timeoutSeconds']) + 's')
+            ingress = {'ALLOW_ALL': 'all', 'ALLOW_INTERNAL_ONLY': 'internal-only',
+                'ALLOW_INTERNAL_AND_GCLB': 'internal-and-gclb'}
+            if config['ingressSettings'] not in ingress:
+                raise SystemExit('Unsupported existing ingress configuration')
+            command.append('--ingress-settings=' + ingress[config['ingressSettings']])
+        else:
+            command.extend(['--no-allow-unauthenticated', '--memory=2Gi', '--cpu=1', '--timeout=1800s', '--concurrency=1', '--max-instances=1'])
+        subprocess.run(command, check=True)
+        PY
+
+    - name: Restore production traffic after a failed deployment
+      if: failure() && steps.deploy.outcome == 'failure' && inputs.environment == 'prod'
+      shell: bash
+      env:
+        PROJECT: ${{ inputs.project }}
+        REGION: ${{ inputs.region }}
+      run: |
+        python3 - <<'PY'
+        import json, os, subprocess
+        from pathlib import Path
+        traffic = json.loads((Path(os.environ['RUNNER_TEMP']) / 'analytics-traffic.json').read_text())['status']['traffic']
+        revisions = ','.join(item['revisionName'] + '=' + str(item.get('percent', 0)) for item in traffic if item.get('percent', 0))
+        subprocess.run(['gcloud', 'run', 'services', 'update-traffic', os.environ['ANALYTICS_SERVICE_NAME'],
+            '--project=' + os.environ['PROJECT'], '--region=' + os.environ['REGION'],
+            '--to-revisions=' + revisions, '--quiet'], check=True)
+        PY
+
+    - name: Remove temporary runtime credentials
+      if: always()
+      shell: bash
+      run: |
+        rm -f analytics-env.yaml functions/refresh-all-campaign-analytics/config/devServiceAccountKey.json \
+          functions/refresh-all-campaign-analytics/config/stagingServiceAccountKey.json \
+          functions/refresh-all-campaign-analytics/config/serviceAccountKey.json

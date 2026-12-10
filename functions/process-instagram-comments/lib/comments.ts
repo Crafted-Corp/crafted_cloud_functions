@@ -1,6 +1,7 @@
 import type * as admin from "firebase-admin";
 import { graphHostFor } from "./graph-host";
 import { lastErrorFor, metaMessageKey } from "./social-errors";
+import { listAmplifyPosts, storeInstagramComments } from "./taskClient";
 
 export type RecordValue = Record<string, unknown>;
 export interface Comment extends RecordValue {
@@ -119,7 +120,7 @@ export const syncCampaign = async (
                 continue;
             }
             const legacyInstagram =
-                post.platform === undefined &&
+                (post.platform === undefined || post.platform === null) &&
                 text(post.media_id) &&
                 typeof post.link === "string" &&
                 /^https:\/\/(www\.)?instagram\.com\//i.test(post.link);
@@ -156,10 +157,7 @@ export const syncCampaign = async (
                         typeof social.api_path === "string" ? social.api_path : undefined,
                         request,
                     );
-                    await app
-                        .database()
-                        .ref(`influencer_campaigns/${campaignId}/instagram_comments/${postId}`)
-                        .set(comments);
+                    await storeInstagramComments({ campaign_id: campaignId, post_id: postId }, comments);
                     counts.postsProcessed++;
                     counts.commentsCollected += comments.length;
                 } catch (error) {
@@ -186,30 +184,21 @@ export const syncCampaign = async (
     }
     return counts;
 };
-export const syncAll = async (app: admin.app.App): Promise<Counts> => {
-    const counts: Counts = { campaigns: 0, postsProcessed: 0, commentsCollected: 0, skipped: 0, failed: 0 };
-    let after: string | undefined;
-    for (;;) {
-        let query = app.database().ref("influencer_campaigns").orderByKey().limitToFirst(100);
-        if (after) query = query.startAfter(after);
-        const value: unknown = (await query.once("value")).val();
-        if (value === null) break;
-        const campaigns = record(value);
-        if (!campaigns) throw new CommentFetchError("campaign_shape");
-        const entries = Object.entries(campaigns);
-        if (!entries.length) break;
-        for (const [id, raw] of entries) {
-            try {
-                const campaign = record(raw);
-                if (!campaign) throw new CommentFetchError("campaign_shape");
-                const outcome = await syncCampaign(app, id, campaign);
-                for (const key of Object.keys(counts) as (keyof Counts)[]) counts[key] += outcome[key];
-            } catch {
-                counts.failed++;
-            }
-        }
-        after = entries[entries.length - 1][0];
-        if (entries.length < 100) break;
+export const syncAll = async (app: admin.app.App, options: { campaignId?: string } = {}): Promise<Counts> => {
+    const rows = await listAmplifyPosts(options);
+    const campaigns = new Map<string, Record<string, { posts: RecordValue }>>();
+    for (const row of rows) {
+        const tasks: Record<string, { posts: RecordValue }> = campaigns.get(row.campaign_id) ?? Object.create(null);
+        const task: { posts: RecordValue } = tasks[row.task_id] ?? { posts: Object.create(null) };
+        task.posts[row.post_id] = row;
+        tasks[row.task_id] = task;
+        campaigns.set(row.campaign_id, tasks);
     }
+    const counts: Counts = { campaigns: 0, postsProcessed: 0, commentsCollected: 0, skipped: 0, failed: 0 };
+    for (const [id, tasks] of campaigns) {
+        const outcome = await syncCampaign(app, id, { tasks });
+        for (const key of Object.keys(counts) as (keyof Counts)[]) counts[key] += outcome[key];
+    }
+    if (options.campaignId !== undefined && rows.length === 0) counts.campaigns = 1;
     return counts;
 };

@@ -7,7 +7,8 @@
     "functions/creator-outreach",
     "functions/refresh-instagram-rates",
     "functions/refresh-tiktok-rates",
-    "functions/process-instagram-comments"
+    "functions/process-instagram-comments",
+    "functions/refresh-all-campaign-analytics"
   ],
   "scripts": {
     "prepare": "husky",
