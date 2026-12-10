@@ -3,22 +3,23 @@ interface SentMessage {
     html: string;
 }
 
-type SendResult = Array<[{ statusCode: number; headers: Record<string, string> }, unknown]>;
+type SendResult = [{ statusCode: number; headers: Record<string, string> }, unknown];
 
 const h = vi.hoisted(() => ({
-    send: vi.fn<(messages: unknown, isMultiple: boolean) => Promise<SendResult>>(),
+    send: vi.fn<(message: unknown) => Promise<SendResult>>(),
 }));
 
 vi.mock("@sendgrid/mail", () => ({ default: { setApiKey: vi.fn(), send: h.send } }));
 vi.mock("../lib/firebase", () => ({ default: {} }));
+vi.mock("../lib/sentry", () => ({ default: { captureMessage: vi.fn(), captureException: vi.fn() } }));
 
 // Imported after the mocks so the real module load compiles the real templates.
 import type { OutreachDatabase } from "../lib/email";
 import { sendOutreachEmails } from "../lib/email";
 import type { Environment } from "../lib/environment";
 import { getCreatorTasksUrl, resolveEnvironment } from "../lib/environment";
-import type { MatchedCreator } from "../lib/scanner";
 import type { AmplifyOutreachRequest, OutreachRequest, StudioOutreachRequest } from "../lib/schemas";
+import type { BlastRecipient } from "../lib/taskClient";
 
 const EXPECTED_TASKS_URL: Record<Environment, string> = {
     dev: "https://crafted-web-dev-client.herokuapp.com/creator/dashboard/tasks",
@@ -70,34 +71,24 @@ const amplifyRequest: AmplifyOutreachRequest = {
     states: ["USA"],
 };
 
-const creators: MatchedCreator[] = [
-    {
-        id: "creator-1",
-        email: "creator@x.com",
-        shipping_details: { fullname: "Cre Ator" },
-        creator_socials: { tiktok: { performance: { suggestedRate: 5000 } } },
-    },
+const creators: BlastRecipient[] = [
+    { id: "creator-1", email: "creator@x.com", name: "Cre Ator", tiktok_suggested_rate: 5000 },
 ];
 
-const isSentMessages = (value: unknown): value is SentMessage[] =>
-    Array.isArray(value) &&
-    value.every(
-        (item) =>
-            typeof item === "object" &&
-            item !== null &&
-            "to" in item &&
-            typeof item.to === "string" &&
-            "html" in item &&
-            typeof item.html === "string",
-    );
+const isSentMessage = (item: unknown): item is SentMessage =>
+    typeof item === "object" &&
+    item !== null &&
+    "to" in item &&
+    typeof item.to === "string" &&
+    "html" in item &&
+    typeof item.html === "string";
 
 const sendAndCapture = async (request: OutreachRequest): Promise<SentMessage> => {
     await sendOutreachEmails(fakeFirebase(), request, creators);
     expect(h.send).toHaveBeenCalledTimes(1);
-    const [messages] = h.send.mock.calls[0];
-    if (!isSentMessages(messages)) throw new Error("sgMail.send did not receive personalizations");
-    expect(messages).toHaveLength(1);
-    return messages[0];
+    const [message] = h.send.mock.calls[0];
+    if (!isSentMessage(message)) throw new Error("sgMail.send did not receive one message");
+    return message;
 };
 
 const ctaHrefs = (html: string): string[] =>
@@ -105,7 +96,7 @@ const ctaHrefs = (html: string): string[] =>
 
 beforeEach(() => {
     vi.clearAllMocks();
-    h.send.mockResolvedValue([[{ statusCode: 202, headers: { "x-message-id": "m1" } }, {}]]);
+    h.send.mockResolvedValue([{ statusCode: 202, headers: { "x-message-id": "m1" } }, {}]);
 });
 
 afterEach(() => {

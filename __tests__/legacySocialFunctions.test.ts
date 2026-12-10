@@ -151,9 +151,7 @@ function fixture(users: RecordValue, fetchResponse: (url: string) => Promise<Res
                 folder,
                 folder === "refreshTokens"
                     ? "influencer.js"
-                    : folder === "refreshAllCampaignAnalytics"
-                      ? "campaign.js"
-                      : "instagram.js",
+                    : "instagram.js",
             );
             const localRequire = (name: string): unknown => {
                 if (name === "dotenv") return { config: (): void => {} };
@@ -180,11 +178,13 @@ function fixture(users: RecordValue, fetchResponse: (url: string) => Promise<Res
                             return { status: result.status, data };
                         },
                     };
-                if (["./socialErrors", "./graphHost", "./utils"].includes(name)) {
+                if (["./socialErrors", "./graphHost"].includes(name)) {
                     const helper = { exports: {} };
                     runInNewContext(readFileSync(resolve(dirname(file), `${name}.js`), "utf8"), {
                         module: helper,
                         Date,
+                        URL,
+                        AbortSignal,
                         require: localRequire,
                         process: { env: { PRODEV: "test-firebase", ...env } },
                         console: { log: (): void => {}, warn: (): void => {}, error: (): void => {} },
@@ -205,6 +205,8 @@ function fixture(users: RecordValue, fetchResponse: (url: string) => Promise<Res
                 console: { log: (): void => {}, warn: (): void => {}, error: (): void => {} },
                 Date,
                 URLSearchParams,
+                URL,
+                AbortSignal,
             });
             return new Promise<{ status: number; body: RecordValue }>((done, reject) => {
                 let status = 200;
@@ -224,7 +226,7 @@ function fixture(users: RecordValue, fetchResponse: (url: string) => Promise<Res
                     moduleValue.exports[target](
                         {
                             query: uid
-                                ? folder === "processInstagramComments" || folder === "refreshAllCampaignAnalytics"
+                                ? folder === "processInstagramComments"
                                     ? { campaign_id: uid }
                                     : { user_id: uid }
                                 : {},
@@ -274,7 +276,6 @@ void test("Graph host helpers are identical standalone copies and default to Fac
         "refreshTokens",
         "updateInstagramDemographics",
         "processInstagramComments",
-        "refreshAllCampaignAnalytics",
     ];
     const contents = folders.map((folder): string =>
         readFileSync(resolve("functions", folder, "graphHost.js"), "utf8"),
@@ -422,29 +423,6 @@ void test("Comments retain campaign scope and select the creator's Graph host", 
         assert.equal(fx.sets[0].path, "influencer_campaigns/selected/instagram_comments/post");
         assert.equal((await fx.invoke("processInstagramComments", "processInstagramComments", "missing")).status, 404);
     }
-});
-
-void test("Campaign analytics cache each creator once per invocation across campaigns and refresh the cache next run", async (): Promise<void> => {
-    const fx = fixture(
-        { creator: socialUser("instagram", { api_path: "instagram", access_token: "synthetic" }) },
-        async (): Promise<ResponseValue> =>
-            response({ data: [1, 2, 3, 4].map((value): Json => ({ values: [{ value }] })) }),
-    );
-    fx.campaigns = { a: campaignWithPost("creator", "first-media"), b: campaignWithPost("creator", "second-media") };
-    await fx.invoke("refreshAllCampaignAnalytics", "refreshAllCampaignAnalytics");
-    assert.equal(fx.reads.filter((path) => path === "users/creator/creator_socials/instagram").length, 1);
-    assert.equal(fx.requests.length, 2);
-    assert.ok(fx.requests.every((url) => new URL(url).host === "graph.instagram.com"));
-    fx.users.creator = socialUser("instagram", { access_token: "synthetic-fb" });
-    fx.requests.length = 0;
-    await fx.invoke("refreshAllCampaignAnalytics", "refreshAllCampaignAnalytics", "a");
-    assert.equal(fx.reads.filter((path) => path === "users/creator/creator_socials/instagram").length, 2);
-    assert.equal(fx.requests.length, 1);
-    assert.equal(new URL(fx.requests[0]).host, "graph.facebook.com");
-    assert.equal(
-        (await fx.invoke("refreshAllCampaignAnalytics", "refreshAllCampaignAnalytics", "missing")).status,
-        404,
-    );
 });
 
 void test("Instagram refresh uses the 30-day window, skips Facebook/missing expiry and awaits atomic success", async (): Promise<void> => {

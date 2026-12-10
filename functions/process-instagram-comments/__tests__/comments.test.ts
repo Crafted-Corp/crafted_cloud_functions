@@ -1,6 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { collectComments, syncCampaign } from "../lib/comments";
 import { commentWithoutText } from "./fixtures/comment-without-text";
+
+const h = vi.hoisted(() => ({ store: vi.fn() }));
+vi.mock("../lib/taskClient", () => ({ storeInstagramComments: h.store, listAmplifyPosts: vi.fn() }));
+beforeEach(() => vi.clearAllMocks());
 
 const response = (body: unknown, status = 200): Response => new Response(JSON.stringify(body), { status });
 const comment = (id: string): { id: string; text: string } => ({ id, text: `Comment ${id}` });
@@ -98,9 +102,9 @@ describe("failure preserving storage", () => {
             skipped: 0,
             failed: 0,
         });
-        expect(set).toHaveBeenCalledExactlyOnceWith(comments);
-        expect(set.mock.calls[0][0]).toStrictEqual(comments);
-        expect(ref).toHaveBeenCalledWith("influencer_campaigns/campaign/instagram_comments/post");
+        expect(h.store).toHaveBeenCalledExactlyOnceWith({ campaign_id: "campaign", post_id: "post" }, comments);
+        expect(set).not.toHaveBeenCalled();
+        expect(ref).toHaveBeenCalledExactlyOnceWith("users/creator/creator_socials/instagram");
     });
     it.each([
         { label: "null", value: null },
@@ -122,9 +126,10 @@ describe("failure preserving storage", () => {
         expect(result.failed).toBe(1);
         expect(result.postsProcessed).toBe(0);
         expect(set).not.toHaveBeenCalled();
+        expect(h.store).not.toHaveBeenCalled();
     });
     it("replaces only the per-post array after every page succeeds", async () => {
-        const { app, ref, set } = fakeApp();
+        const { app, ref } = fakeApp();
         const result = await syncCampaign(
             app as never,
             "campaign",
@@ -132,8 +137,8 @@ describe("failure preserving storage", () => {
             vi.fn<typeof fetch>().mockResolvedValue(response({ data: [comment("a")] })),
         );
         expect(result.postsProcessed).toBe(1);
-        expect(set).toHaveBeenCalledWith([comment("a")]);
-        expect(ref).toHaveBeenCalledWith("influencer_campaigns/campaign/instagram_comments/post");
+        expect(h.store).toHaveBeenCalledWith({ campaign_id: "campaign", post_id: "post" }, [comment("a")]);
+        expect(ref).toHaveBeenCalledExactlyOnceWith("users/creator/creator_socials/instagram");
     });
     it("does not replace stored comments after page two fails", async () => {
         const { app, set } = fakeApp();
@@ -146,6 +151,7 @@ describe("failure preserving storage", () => {
         const result = await syncCampaign(app as never, "campaign", campaign, request);
         expect(result.failed).toBe(1);
         expect(set).not.toHaveBeenCalled();
+        expect(h.store).not.toHaveBeenCalled();
     });
     it("records token190 without overwriting the comments", async () => {
         const { app, ref, set } = fakeApp();
@@ -169,6 +175,7 @@ describe("failure preserving storage", () => {
         );
         expect(result.failed).toBe(1);
         expect(set).not.toHaveBeenCalled();
+        expect(h.store).not.toHaveBeenCalled();
     });
     it("skips explicit TikTok even with a media ID", async () => {
         const { app, ref } = fakeApp();
@@ -179,13 +186,13 @@ describe("failure preserving storage", () => {
         expect(ref).not.toHaveBeenCalled();
     });
     it("allows empty successful results", async () => {
-        const { app, set } = fakeApp();
+        const { app } = fakeApp();
         await syncCampaign(
             app as never,
             "campaign",
             campaign,
             vi.fn<typeof fetch>().mockResolvedValue(response({ data: [] })),
         );
-        expect(set).toHaveBeenCalledWith([]);
+        expect(h.store).toHaveBeenCalledWith({ campaign_id: "campaign", post_id: "post" }, []);
     });
 });

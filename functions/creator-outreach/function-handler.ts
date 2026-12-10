@@ -1,31 +1,13 @@
 import "dotenv/config";
 import type { HttpFunction } from "@google-cloud/functions-framework";
 import cors from "cors";
-import type * as admin from "firebase-admin";
-import type { BlastResults } from "./lib/email";
 import { sendOutreachEmails } from "./lib/email";
 import firebase from "./lib/firebase";
-import { scanCreators } from "./lib/scanner";
-import type { OutreachRequest } from "./lib/schemas";
 import { outreachRequestSchema } from "./lib/schemas";
 import Sentry from "./lib/sentry";
+import { listBlastRecipients, storeBlastResult } from "./lib/taskClient";
 
 const corsHandler = cors({ origin: true });
-
-const storeResults = async (
-    firebase: admin.app.App,
-    data: OutreachRequest,
-    blastResults: BlastResults,
-): Promise<void> => {
-    if (data.product === "studio") {
-        await firebase.database().ref(`tasks/${data.task.uid}/invites`).set(blastResults);
-    } else {
-        const updates: Record<string, BlastResults> = {};
-        updates[`brands/${data.brand_id}/influencer_campaigns/${data.campaign_id}/invites`] = blastResults;
-        updates[`influencer_campaigns/${data.campaign_id}/invites`] = blastResults;
-        await firebase.database().ref().update(updates);
-    }
-};
 
 const creatorOutreach: HttpFunction = (req, res) => {
     corsHandler(req, res, async () => {
@@ -46,21 +28,21 @@ const creatorOutreach: HttpFunction = (req, res) => {
             const target = data.product === "studio" ? `task=${data.task.uid}` : `campaign=${data.campaign_id}`;
             console.log(`creator-outreach: processing ${data.product} blast (brand=${data.brand_id} ${target})`);
 
-            const matchingCreators = await scanCreators(firebase, data);
+            const recipients = await listBlastRecipients(data);
 
-            const blastResults = await sendOutreachEmails(firebase, data, matchingCreators);
+            const blastResults = await sendOutreachEmails(firebase, data, recipients);
 
-            await storeResults(firebase, data, blastResults);
+            await storeBlastResult(data, blastResults);
 
             console.log(
-                `creator-outreach: completed ${data.product} blast (brand=${data.brand_id} ${target}) — matched=${matchingCreators.length} sent=${blastResults.sent} failed=${blastResults.failed}`,
+                `creator-outreach: completed ${data.product} blast (brand=${data.brand_id} ${target}) — matched=${recipients.length} sent=${blastResults.sent} failed=${blastResults.failed}`,
             );
             return res.status(200).json({
                 status: "200",
                 statuscode: "1",
                 message: data.message || "",
-                length: matchingCreators.length,
-                data: matchingCreators,
+                length: recipients.length,
+                data: recipients,
                 blastResults,
             });
         } catch (error) {

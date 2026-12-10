@@ -504,11 +504,13 @@ Shared repo-level config (Settings → Secrets and variables → Actions → rep
 | `SENDGRID_API_KEY` | Secret | SendGrid key used at runtime (`lib/email.ts`), written into `env.yaml`. Identical in every env → set once. | same key for all 3 envs |
 | `SENTRY_DSN` | Secret | Sentry DSN used at runtime (`lib/sentry.ts`), written into `env.yaml`. Identical in every env → set once (see note below on why one DSN is fine). | same DSN for all 3 envs |
 
-Per-env runtime secret (Settings → Environments → `<env>` → Secrets; the deploy job's `environment:` selects the set):
+Per-env runtime values (Settings → Environments → `<env>` → Secrets, or Variables for `SERVER_API_URL`; the deploy job's `environment:` selects the set):
 
 | Secret | Purpose | dev | staging | prod |
 |---|---|---|---|---|
-| `FIREBASE_SA_KEY` | Firebase Admin SA JSON, materialized into `config/<env>ServiceAccountKey.json` (config/ is gitignored). Selects the per-env Firebase **data** project; chosen by `NODE_ENV` in `lib/firebase.ts`. **The only genuinely per-env secret** — the data projects differ. | `crafted-dev-v1` Firebase | `crafted-staging-v1` Firebase | `crafted-v1` Firebase |
+| `FIREBASE_SA_KEY` | Firebase Admin SA JSON, materialized into `config/<env>ServiceAccountKey.json` (config/ is gitignored). Selects the per-env Firebase **data** project; chosen by `NODE_ENV` in `lib/firebase.ts`. Per-env because the data projects differ. | `crafted-dev-v1` Firebase | `crafted-staging-v1` Firebase | `crafted-v1` Firebase |
+| `TASK_INTERNAL_SECRET` | Shared secret the function sends to the server when it asks for a blast's recipients (`lib/taskClient.ts`), written into `env.yaml`. Same value as that environment's server holds; at least 32 characters; rotated on both sides together. Added 2026-12-08 by `.agent/exec-plans/campaigns-rtdb-to-supabase.md`. | dev server's value | staging server's value | prod server's value |
+| `SERVER_API_URL` (a Variable, not a secret) | Base address of that environment's server, read by `lib/taskClient.ts`, written into `env.yaml`. Added 2026-12-08 by the same plan. | dev server | staging server | prod server |
 
 **Why a single `SENTRY_DSN` is fine.** `lib/sentry.ts` sets Sentry's `environment` from `NODE_ENV` (which is set per deploy), so one DSN still separates events by environment inside one Sentry project — no per-env DSN is needed to tell dev/staging/prod events apart.
 

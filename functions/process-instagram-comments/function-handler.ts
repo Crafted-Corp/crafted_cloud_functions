@@ -1,9 +1,10 @@
 import "dotenv/config";
 import type { HttpFunction } from "@google-cloud/functions-framework";
 import cors from "cors";
-import { CommentFetchError, record, syncAll, syncCampaign, validKey } from "./lib/comments";
+import { CommentFetchError, syncAll, validKey } from "./lib/comments";
 import firebase from "./lib/firebase";
 import Sentry from "./lib/sentry";
+import { TaskRequestError } from "./lib/taskClient";
 
 const corsHandler = cors({ origin: true });
 export const processInstagramComments: HttpFunction = (req, res) => {
@@ -19,21 +20,13 @@ export const processInstagramComments: HttpFunction = (req, res) => {
             return;
         }
         try {
-            if (id !== undefined) {
-                const campaign = record(
-                    (await firebase.database().ref(`influencer_campaigns/${id}`).once("value")).val(),
-                );
-                if (!campaign) {
-                    res.status(404).json({ error: "Campaign not found" });
-                    return;
-                }
-                const counts = await syncCampaign(firebase, id, campaign);
-                res.status(200).json(counts);
-                return;
-            }
-            const counts = await syncAll(firebase);
+            const counts = await syncAll(firebase, { campaignId: id });
             res.status(200).json(counts);
         } catch (error) {
+            if (error instanceof TaskRequestError && error.status === 404) {
+                res.status(404).json({ error: "Campaign not found" });
+                return;
+            }
             const sanitized = new Error(
                 error instanceof CommentFetchError ? error.message : "Comment synchronization failed: storage",
             );

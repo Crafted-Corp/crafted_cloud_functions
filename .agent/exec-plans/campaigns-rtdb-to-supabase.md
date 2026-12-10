@@ -77,9 +77,10 @@ recipients are and stops reading creators itself.
   `crafted_web_api` pull request 567. One tech-lead review of both together found no defect on
   this side. Nothing is deployed, and no blast has run against a deployed server yet. Evidence
   in `Artifacts and Notes`.
-- [ ] Before pull request 39 merges, the server owner deploys the recipients endpoint and all
-  seven task endpoints. An operator configures the matching server and GitHub Environment
-  settings, confirms 401 without the header on dev and checks analytics timing with dev data.
+- [x] (2026-12-09) The server recipients endpoint merged into `master-dev` in PR 567.
+- [ ] Before PR 39 merges, confirm the recipients endpoint and all seven task endpoints are
+  deployed to dev. An operator configures the matching settings, confirms the missing-header
+  401 and checks analytics timing with dev data.
 - [x] (2026-12-09) Milestone 2, second part, `creator-outreach` stores blast results through
   the server in draft pull request 39.
 - [x] (2026-12-09) Milestone 1: the deployed functions and the scheduler jobs were listed in the
@@ -114,6 +115,9 @@ recipients are and stops reading creators itself.
 - [x] (2026-12-09) Rename the analytics source folder and registered entry point in draft
   PR 39 at `a792709`. The production deployment keeps its existing name.
 
+- [x] (2026-12-09) Confirmed the C3 posts page and the empty-campaign behavior for
+  server contract revision 11.
+
 ## Surprises & Discoveries
 
 - The repository instruction tree still has the old analytics folder label. The generator's
@@ -126,16 +130,10 @@ recipients are and stops reading creators itself.
   counted five clicks and two submitted posts. The workspace migration preserves that behavior
   while moving its verification into the modern suite.
 
-- An active campaign with at least one task and zero posts used to get zero realtime totals and
-  a zero historical point. Completed campaigns and campaigns with no tasks skipped both writes.
-  The post-only C3 list cannot distinguish those cases. The direct GET can keep its 200 result
-  for a known empty campaign, but reproducing the two writes requires metadata for zero-post
-  campaigns in both the filtered and the unfiltered read. The server owner has that contract
-  decision.
-  Evidence: `refreshAllCampaignAnalytics/utils.js` at `2788a2f`, early returns and final aggregate
-  writes in `processCampaignAnalytics`.
-
-- The newly listed totalAnalytics path is server-owned. No function in this stream uses it.
+- An active campaign with tasks and no posts previously wrote zero totals. The server
+  already returns an empty analytics envelope when there is no stored analytics, so the
+  approved behavior is to skip those writes. The current function handles the empty page.
+  Evidence: the server handoff and `refreshAllCampaignAnalytics/utils.js` at `2788a2f`.
 
 - Observation: the functions do not only read the records that move, they write inside them.
   Analytics totals, Instagram comments and the performance history of each post are children of the
@@ -219,6 +217,12 @@ below: the Studio blast's test for the creator's task copy, and the removal of t
 functions.
 
 ### Settled decisions
+
+- Decision: The C3 post-list page confirmed by the server uses `rows`. An existing campaign
+  with no posts succeeds without analytics writes. An unknown campaign returns 404.
+  Rationale: The server already supplies empty analytics when the campaign has no stored
+  totals. The current clients follow the confirmed post page and can skip empty work.
+  Date/Author: 2026-12-09, server handoff for contract revision 11.
 
 - Decision: Use the modern functions workspace and Node 22 deployment pattern. The folder
   and HTTP entry point are `refresh-all-campaign-analytics`. Production keeps the deployed
@@ -568,6 +572,12 @@ store nothing until theirs is updated.
 
 ## Artifacts and Notes
 
+Revision 11 handoff verification on 2026-12-09. Both compiled post clients accepted the
+confirmed post envelope using a local fetch double. The probe covered two pages, an
+empty campaign and an unknown campaign returning 404. The four functions workspace
+gates succeeded with Nx reusing their matching outputs. The runtime source and lockfile
+are identical to the naming commit. Hosted endpoint verification remains pending.
+
 The naming change is commit `a792709` in draft PR 39. All four local gates passed
 (`npm run check:ci` 1.856 s, `npm run typecheck` 3.157 s, `npm run test:ci` 3.573 s,
 `npm run build` 4.154 s), with 288 tests in 23 files. Standalone install and build took
@@ -670,9 +680,10 @@ request to the server times out after 30 seconds with no retry.
 
 ## Interfaces and Dependencies
 
-The functions implement C3/C4 from the linked authority. The post-list client expects
-a page object with `rows` and `next_cursor`. The page field needs to be confirmed with
-the server session because C3 currently specifies the row shape and cursor only.
+The functions implement C3/C4 from the linked authority. The post-list clients already read
+the server-confirmed `rows` and `next_cursor` fields and follow the existing 404 behavior.
+The seven task endpoints are being built. The recipients endpoint is merged into
+`master-dev` and still needs dev deployment verification.
 
 At the end of milestone 2 these exist in this repository:
 
@@ -695,10 +706,9 @@ Each modern function is its own package, so the small client is written in each 
 
 ## The cross-repo contract
 
-[Authoritative contract](https://github.com/Crafted-Corp/crafted_web_api/blob/feature/campaigns-rtdb-migration-plan/.agent/exec-plans/campaigns-rtdb-to-supabase.md#the-cross-repo-contract),
-in the `server/` repository on the branch `feature/campaigns-rtdb-migration-plan` (pull request 525
-of `crafted_web_api`). This plan relies on revision 10 of 2026-12-08, items C3 (the functions'
-door), C4 (the blast) and C6 (the order things ship).
+[Authoritative contract](https://github.com/Crafted-Corp/crafted_web_api/blob/master-dev/.agent/exec-plans/campaigns-rtdb-to-supabase.md#the-cross-repo-contract).
+This plan follows C3, C4 and C6 and the server owner's 2026-12-09 decisions for revision 11.
+At `e90e036c` the server document still shows revision 10.
 
 ## Non-Goals
 
@@ -849,3 +859,9 @@ Gustavo approved the repository's kebab-case naming for the analytics source fol
 point. The proposed dev and staging names use that spelling with their environment suffixes.
 The existing production name stays in place for the dashboard and Scheduler. Local check and
 standalone build evidence is in Artifacts and Notes.
+
+## Revision note 18 — 2026-12-09, Codex
+
+Recorded the confirmed posts page and the decision to skip writes for an existing zero-post
+campaign. Updated the rollout status for recipients PR 567 and the seven task endpoints.
+The plan's follow-up goes on PR 39 after plan PR 38 merged.
