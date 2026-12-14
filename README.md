@@ -878,6 +878,18 @@ Before production cutover, deploy the new private production function without cr
 
 Do not create the replacement until the legacy execution has stopped; inspect Cloud Run request logs and execution completion. If a replacement scheduler already exists, update it instead, inspect its state and resume only as an explicit cutover action. Roll back by pausing and draining the new scheduler before resuming `processInstagramComments`; never run both production schedules together. Restore the prior serving revision with `gcloud run services update-traffic <function-name> --project="$PROJECT" --region="$REGION" --to-revisions="<previous-revision>=100"` when needed. Keep legacy source/deployment available until the production migration is accepted.
 
+### Instagram comments logs
+
+The function writes structured JSON with a generated `run_id`. Each accepted invocation has `comments_run_started` and one terminal `comments_run_completed` or `comments_run_failed` event. The terminal event carries the HTTP counters, duration, skip reasons, failure phases and provider error counts. A partial run has WARNING severity even when its HTTP status is 200. Rejected requests log `comments_request_rejected` with a fixed reason and status.
+
+Use this Logs Explorer filter for the deployed environment, then add `jsonPayload.run_id="<run-id>"` to follow one invocation.
+
+    resource.type="cloud_run_revision"
+    resource.labels.service_name="process-instagram-comments-prod"
+    jsonPayload.operation="comments_post_failed"
+
+Each failed post identifies its campaign, task, post and creator by technical ID when available. `phase` distinguishes input, social lookup, Meta fetch and comments storage. Meta failures include the HTTP `status`, Graph `code` and `subcode`, validated `meta_trace_id`, `login_route` and `page_number`. `provider_reason` contains a fixed diagnostic label. Retain code, subcode and trace ID when investigating an unfamiliar failure. A failed credential-error marker write emits `comments_social_error_store_failed` and the original Meta failure remains visible. Raw Meta messages, request URLs, cursors, comment content and credentials are excluded from logs and Sentry. Fatal Sentry reports carry the same run ID and a sanitized failure category.
+
 ### Task server settings for Instagram comments
 
 The `dev`, `staging` and `prod` GitHub Environments each supply the variable
